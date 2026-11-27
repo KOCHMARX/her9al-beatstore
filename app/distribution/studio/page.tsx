@@ -277,6 +277,7 @@ export default function Studio() {
             </div>
 
             <h3 className="dist-sub">Tracks</h3>
+            <p className="profile-help">Enter the ISRC issued for each recording (12 characters). Format/prefix checks do not prove allocation or ownership. HER9AL never generates ISRCs.</p>
             {tracks.map((t, i) => (
               <div className="dist-track" key={i}>
                 <b>{i + 1}</b>

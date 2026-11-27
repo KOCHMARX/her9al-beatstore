@@ -44,30 +44,39 @@ export function canonicalUploadType(kind: 'audio' | 'art', _value: unknown, file
   return '';
 }
 
-// ISRC (ISO 3901): 2-char country, 3-char registrant, 2-digit year, 5-char
-// designation, then one weighted mod-10 check digit. Browser formatting such as
-// hyphens/spaces is normalised away before validation or storage.
+// ISRC (ISO 3901 / IFPI): exactly 12 characters. The first two are an allocated
+// agency prefix, the next three a registrant code, the next two a year and the
+// final five a designation. There is no derived control character. Format and
+// prefix validation never proves that an ISRC was allocated to the submitted
+// recording; the artist-supplied value is retained as given.
+export const ISRC_PREFIXES = [
+  'AD', 'AE', 'AL', 'AM', 'AR', 'AT', 'AU', 'BE', 'BG', 'BR', 'CA', 'CH', 'CL', 'CN',
+  'CO', 'CZ', 'DE', 'DK', 'DZ', 'EE', 'EG', 'ES', 'FI', 'FR', 'GB', 'GR', 'HK', 'HR',
+  'HU', 'ID', 'IE', 'IL', 'IN', 'IS', 'IT', 'JP', 'KE', 'KR', 'LT', 'LU', 'LV', 'MX',
+  'MY', 'NG', 'NL', 'NO', 'NZ', 'PH', 'PL', 'PT', 'RO', 'RU', 'SE', 'SG', 'SI', 'SK',
+  'TH', 'TR', 'TW', 'UA', 'US', 'VN', 'ZA',
+] as const;
+
 export function normalizeIsrc(value: unknown) {
   return clean(value, 24).toUpperCase().replace(/[\s-]/g, '');
 }
 
+export function isValidIsrcFormat(value: unknown) {
+  return /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(normalizeIsrc(value));
+}
+
+export function isAllocatedIsrcPrefix(value: unknown) {
+  const prefix = normalizeIsrc(value).slice(0, 2);
+  return (ISRC_PREFIXES as readonly string[]).includes(prefix);
+}
+
 export function isValidIsrc(value: unknown) {
-  const isrc = normalizeIsrc(value);
-  if (!/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)) return false;
-  let total = 0;
-  for (let i = 0; i < 11; i += 1) {
-    const character = isrc[i];
-    const numeric = /\d/.test(character) ? Number(character) : character.charCodeAt(0) - 55;
-    const product = numeric * (i % 2 === 0 ? 1 : 2);
-    total += Math.floor(product / 10) + (product % 10);
-  }
-  const checkDigit = (10 - (total % 10)) % 10;
-  return checkDigit === Number(isrc[11]);
+  return isValidIsrcFormat(value) && isAllocatedIsrcPrefix(value);
 }
 
 export function validateReleaseIsrcs(tracks: readonly { isrc?: unknown }[], required: boolean) {
   const values = tracks.map(track => normalizeIsrc(track.isrc));
-  if (required && values.some(value => !isValidIsrc(value))) return 'Every track needs a valid ISRC.';
+  if (required && values.some(value => !isValidIsrc(value))) return 'Every track needs a valid, allocated ISRC.';
   const provided = values.filter(Boolean);
   if (new Set(provided).size !== provided.length) return 'Each track needs a unique ISRC.';
   return null;

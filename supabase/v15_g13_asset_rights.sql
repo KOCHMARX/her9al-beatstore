@@ -2,26 +2,23 @@
 -- ADDITIVE DRAFT / NOT APPLIED. This file must not be run against Production or
 -- any existing project. No migration was applied during G1.3.
 
+-- Conservative locally curated allocation prefixes. Completeness against the
+-- current official IFPI list is BLOCKED under the no-remote constraint; this
+-- deliberately rejects unallocated-looking prefixes such as ZZ and never proves
+-- allocation or ownership of an individual identifier.
 create or replace function public.her9al_valid_isrc(p_isrc text)
 returns boolean language plpgsql immutable as $$
 declare
   normalized text := upper(regexp_replace(coalesce(p_isrc, ''), '[\s-]', '', 'g'));
-  character text;
-  value int;
-  product int;
-  total int := 0;
-  check_digit int;
-  i int;
 begin
   if normalized !~ '^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$' then return false; end if;
-  for i in 1..11 loop
-    character := substr(normalized, i, 1);
-    if character ~ '^[0-9]$' then value := character::int; else value := ascii(character) - 55; end if;
-    product := value * case when i % 2 = 1 then 1 else 2 end;
-    total := total + (product / 10) + (product % 10);
-  end loop;
-  check_digit := (10 - (total % 10)) % 10;
-  return check_digit = substr(normalized, 12, 1)::int;
+  return substr(normalized, 1, 2) = any(array[
+    'AD','AE','AL','AM','AR','AT','AU','BE','BG','BR','CA','CH','CL','CN',
+    'CO','CZ','DE','DK','DZ','EE','EG','ES','FI','FR','GB','GR','HK','HR',
+    'HU','ID','IE','IL','IN','IS','IT','JP','KE','KR','LT','LU','LV','MX',
+    'MY','NG','NL','NO','NZ','PH','PL','PT','RO','RU','SE','SG','SI','SK',
+    'TH','TR','TW','UA','US','VN','ZA'
+  ]);
 end $$;
 
 create table if not exists public.dist_assets (

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-  isValidIsrc, normalizeIsrc, validateReleaseIsrcs,
+  ISRC_PREFIXES, isAllocatedIsrcPrefix, isValidIsrc, isValidIsrcFormat,
+  normalizeIsrc, validateReleaseIsrcs,
 } from '../lib/distribution.ts';
 import {
   registerVerifiedAsset, verifyArtistImageBytes, verifyDistributionAssetBytes, verifyRegisteredAssets,
@@ -191,21 +192,71 @@ test('G1.3 release submission accepts only matching, owned, verified asset regis
   assert.equal(await verifyRegisteredAssets(failedQuery, OWNER, [path]), false);
 });
 
-test('G1.3 ISRC format and checksum are enforced before Submit, with duplicate detection', () => {
+test('G1.3 ISRC accepts valid 12-character identifiers without a derived control digit', () => {
   assert.equal(normalizeIsrc(' us-aaa-77-00000 '), 'USAAA7700000');
+  assert.equal(normalizeIsrc('us aaa 77 00001'), 'USAAA7700001');
   assert.equal(isValidIsrc('USAAA7700000'), true);
-  assert.equal(isValidIsrc('USAAA7700001'), false);
-  assert.equal(isValidIsrc('USAAA77000A0'), false);
-  assert.equal(isValidIsrc('123'), false);
+  assert.equal(isValidIsrc('USAAA7700001'), true);
+  assert.equal(isValidIsrcFormat('USAAA7700001'), true);
+});
 
-  assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA7700000' }], true), null);
-  assert.equal(validateReleaseIsrcs([{ isrc: '' }], true), 'Every track needs a valid ISRC.');
-  assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA7700001' }], true), 'Every track needs a valid ISRC.');
-  assert.equal(validateReleaseIsrcs([{ isrc: '' }], false), null);
+test('G1.3 ISRC rejects invalid lengths and invalid characters at every position', () => {
+  assert.equal(isValidIsrc('USAAA770000'), false);
+  assert.equal(isValidIsrc('USAAA77000000'), false);
+  assert.equal(isValidIsrc('123'), false);
+  const invalidAtEveryPosition = [
+    '1SAAA7700000', 'U1AAA7700000',
+    'US!AA7700000', 'USA!A7700000', 'USAA!7700000',
+    'USAAA!700000', 'USAAA7!00000',
+    'USAAA77!0000', 'USAAA770!000', 'USAAA7700!00', 'USAAA77000!0', 'USAAA770000!',
+  ];
+  for (const candidate of invalidAtEveryPosition) {
+    assert.equal(isValidIsrc(candidate), false, candidate);
+  }
+});
+
+test('G1.3 ISRC rejects unallocated prefixes and never claims allocation or ownership', () => {
+  assert.equal(isValidIsrcFormat('ZZAAA7700000'), true);
+  assert.equal(isAllocatedIsrcPrefix('ZZ'), false);
+  assert.equal(isValidIsrc('ZZAAA7700000'), false);
   assert.equal(
-    validateReleaseIsrcs([{ isrc: 'USAAA7700000' }, { isrc: 'USAAA7700000' }], true),
+    validateReleaseIsrcs([{ isrc: 'ZZAAA7700000' }], true),
+    'Every track needs a valid, allocated ISRC.',
+  );
+});
+
+test('G1.3 duplicate ISRC detection uses normalized identifiers', () => {
+  assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA7700000' }], true), null);
+  assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA7700000' }, { isrc: 'USAAA7700001' }], true), null);
+  assert.equal(
+    validateReleaseIsrcs([{ isrc: 'US-AAA-77-00000' }, { isrc: 'usaaa7700000' }], true),
     'Each track needs a unique ISRC.',
   );
+});
+
+test('G1.3 malformed ISRCs are rejected by the server submit guard', () => {
+  const rejected = 'Every track needs a valid, allocated ISRC.';
+  assert.equal(validateReleaseIsrcs([{ isrc: '' }], true), rejected);
+  assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA77000A0' }], true), rejected);
+  assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA770000' }], true), rejected);
+  assert.equal(validateReleaseIsrcs([{ isrc: '' }], false), null);
+  const route = readFileSync(join(process.cwd(), 'app', 'api', 'distribution', 'releases', 'route.ts'), 'utf8');
+  assert.match(route, /validateReleaseIsrcs\(payload\.tracks as Track\[\], true\)/);
+});
+
+test('G1.3 ISRCs are artist-supplied and never auto-assigned or derived', () => {
+  const studio = readFileSync(join(process.cwd(), 'app', 'distribution', 'studio', 'page.tsx'), 'utf8');
+  assert.match(studio, /Track \$\{i \+ 1\} ISRC/);
+  assert.match(studio, /HER9AL never generates ISRCs/);
+  assert.equal(/isrc:\s*(randomUUID|crypto|generate)/i.test(studio), false);
+
+  const lib = readFileSync(join(process.cwd(), 'lib', 'distribution.ts'), 'utf8');
+  assert.equal(/checkDigit|check_digit|mod-10|weighted/i.test(lib), false);
+  const sql = readFileSync(join(process.cwd(), 'supabase', 'v15_g13_asset_rights.sql'), 'utf8');
+  assert.equal(/check_digit|checksum|weighted|mod\s*10/i.test(sql), false);
+  for (const prefix of ISRC_PREFIXES) {
+    assert.match(sql, new RegExp(`'${prefix}'`), `missing SQL prefix ${prefix}`);
+  }
 });
 
 test('G1.3 rights checkbox alone never passes the submit guard', async () => {

@@ -2,8 +2,15 @@
 // These functions accept injected DB/session/fetch dependencies so route behaviour can be
 // proven with mocks; the Next.js route files only adapt the result to NextResponse.
 
+import crypto from 'crypto';
 import { checkoutLicenseRejection } from './beatstore-policy.ts';
 import { canViewAdmin } from './role-policy.ts';
+import { STRIPE_API_VERSION } from './stripe-security.ts';
+import {
+  CHECKOUT_SCOPE, FREE_CLAIM_SCOPE, attachExclusiveBeatLock, claimExclusiveBeatLock,
+  claimIdempotency, idempotencyKeyHash, idempotencyRequestHash, normalizeIdempotencyKey,
+  recordIdempotency, releaseExclusiveBeatLock, releaseIdempotency,
+} from './beatstore-idempotency.ts';
 
 export type RouteResult = { status: number; body: any };
 export type RouteUser = { id: string; role?: unknown; email?: string | null } | null;
@@ -59,6 +66,24 @@ export async function claimFreeLicense(input: {
   if (!beat || beat.published !== true) return { status: 409, body: { error: 'beat_unavailable' } };
   if (!text((beat as any).master_path, 500)) return { status: 409, body: { error: 'master_unavailable' } };
 
+  // Insert-first claim: the key is derived from server identity and the server-loaded
+  // license, never from a client-supplied key or price.
+  const claimKey = `${input.user.id}:${licenseId}`;
+  const keyHash = idempotencyKeyHash(FREE_CLAIM_SCOPE, claimKey);
+  const claim = await claimIdempotency(input.db, {
+    scope: FREE_CLAIM_SCOPE,
+    keyHash,
+    requestHash: idempotencyRequestHash(licenseId, String((license as any).beat_id)),
+  });
+  if ('error' in claim) {
+    if (claim.error === 'schema_unavailable') return { status: 503, body: { error: 'idempotency_unavailable' } };
+    if (claim.error === 'in_progress' || claim.error === 'request_mismatch') {
+      return { status: 409, body: { error: 'claim_in_progress' } };
+    }
+    return { status: 500, body: { error: 'Could not start the free download.' } };
+  }
+  if (!claim.claimed) return { status: 200, body: claim.result };
+
   // Idempotency: a paid-order item already owned by this user is the delivery entitlement.
   const { data: owned, error: ownedError } = await input.db.from('order_items')
     .select('id,order:orders!inner(user_id,status)')
@@ -66,8 +91,15 @@ export async function claimFreeLicense(input: {
     .eq('order.user_id', input.user.id)
     .eq('order.status', 'paid')
     .limit(1);
-  if (ownedError) return { status: 500, body: { error: 'Could not check your library.' } };
-  if (owned?.length) return { status: 200, body: { item_id: owned[0].id, existing: true } };
+  if (ownedError) {
+    await releaseIdempotency(input.db, { scope: FREE_CLAIM_SCOPE, keyHash });
+    return { status: 500, body: { error: 'Could not check your library.' } };
+  }
+  if (owned?.length) {
+    const existing = { status: 200, body: { item_id: owned[0].id, existing: true } };
+    await recordIdempotency(input.db, { scope: FREE_CLAIM_SCOPE, keyHash, result: existing.body });
+    return existing;
+  }
 
   const { data: order, error: orderError } = await input.db.from('orders').insert({
     user_id: input.user.id,
@@ -75,20 +107,27 @@ export async function claimFreeLicense(input: {
     provider: 'free',
     total_cents: 0,
   }).select('*').single();
-  if (orderError || !order) return { status: 500, body: { error: 'Could not start the free download.' } };
+  if (orderError || !order) {
+    await releaseIdempotency(input.db, { scope: FREE_CLAIM_SCOPE, keyHash });
+    return { status: 500, body: { error: 'Could not start the free download.' } };
+  }
 
   const { data: item, error: itemError } = await input.db.from('order_items').insert({
     order_id: order.id,
     beat_id: (license as any).beat_id,
     license_id: (license as any).id,
     price_cents: 0,
+    free_claim_key: claimKey,
   }).select('id').single();
   if (itemError || !item) {
     await input.db.from('orders').delete().eq('id', order.id);
+    await releaseIdempotency(input.db, { scope: FREE_CLAIM_SCOPE, keyHash });
     return { status: 500, body: { error: 'Could not start the free download.' } };
   }
 
-  return { status: 200, body: { item_id: item.id } };
+  const result = { status: 200, body: { item_id: item.id } };
+  await recordIdempotency(input.db, { scope: FREE_CLAIM_SCOPE, keyHash, result: result.body });
+  return result;
 }
 
 export async function createStaffLicense(input: {
@@ -153,6 +192,15 @@ async function resolveCheckoutLicense(db: any, licenseId: unknown): Promise<Rout
   return { status: 200, body: { license } };
 }
 
+async function releaseCheckoutGuards(
+  db: any,
+  keyHash: string,
+  lock: { beatId: string; lockId: string } | null,
+) {
+  await releaseIdempotency(db, { scope: CHECKOUT_SCOPE, keyHash });
+  if (lock) await releaseExclusiveBeatLock(db, lock);
+}
+
 export async function handleCheckout(input: {
   db: any;
   user: RouteUser;
@@ -161,6 +209,7 @@ export async function handleCheckout(input: {
   fetchImpl?: FetchLike;
   origin: string;
   storeCurrency?: string | null;
+  idempotencyKey?: string | null;
 }): Promise<RouteResult> {
   if (!input.user) return { status: 401, body: { error: 'login_required' } };
 
@@ -172,14 +221,66 @@ export async function handleCheckout(input: {
     return { status: 503, body: { error: 'payments_not_configured' } };
   }
 
+  let exclusiveLock: { beatId: string; lockId: string } | null = null;
   if (license.is_exclusive) {
-    const { data: owned } = await input.db.from('order_items')
+    const { data: owned, error: ownedError } = await input.db.from('order_items')
       .select('id,order:orders!inner(user_id,status)')
       .eq('license_id', license.id)
       .eq('order.user_id', input.user.id)
       .eq('order.status', 'paid')
       .limit(1);
+    if (ownedError) return { status: 500, body: { error: 'Could not check exclusive availability.' } };
     if (owned?.length) return { status: 409, body: { error: 'You already own this exclusive license.' } };
+
+    // Global conflict check: any pending or paid exclusive licence on this beat blocks a sale.
+    const { data: exclusiveLicenses, error: licenseLookupError } = await input.db.from('licenses')
+      .select('id').eq('beat_id', license.beat_id).eq('is_exclusive', true).eq('active', true);
+    if (licenseLookupError) return { status: 500, body: { error: 'Could not check exclusive availability.' } };
+    const exclusiveIds = (exclusiveLicenses || []).map((row: any) => row.id)
+      .filter((id: unknown) => typeof id === 'string');
+    if (!exclusiveIds.length) return { status: 409, body: { error: 'exclusive_license_taken' } };
+    const { data: conflicts, error: conflictError } = await input.db.from('order_items')
+      .select('id,order:orders!inner(user_id,status)')
+      .in('license_id', exclusiveIds)
+      .in('order.status', ['pending', 'paid'])
+      .limit(1);
+    if (conflictError) return { status: 500, body: { error: 'Could not check exclusive availability.' } };
+    if (conflicts?.length) return { status: 409, body: { error: 'exclusive_license_taken' } };
+
+    const claimedLock = await claimExclusiveBeatLock(input.db, String(license.beat_id));
+    if (claimedLock.error) {
+      return {
+        status: claimedLock.error === 'schema_unavailable' ? 503 : 500,
+        body: { error: 'exclusive_lock_unavailable' },
+      };
+    }
+    if (!claimedLock.claimed || !claimedLock.lockId) {
+      return { status: 409, body: { error: 'exclusive_license_taken' } };
+    }
+    exclusiveLock = { beatId: String(license.beat_id), lockId: claimedLock.lockId };
+  }
+
+  // Insert-first checkout claim: a supplied key is a request correlation token only;
+  // identity, price and license all come from the server. Missing key still yields a
+  // server-generated key so every Stripe call carries a stable idempotency key.
+  const requestKey = normalizeIdempotencyKey(input.idempotencyKey) || crypto.randomUUID();
+  const keyHash = idempotencyKeyHash(CHECKOUT_SCOPE, requestKey);
+  const claim = await claimIdempotency(input.db, {
+    scope: CHECKOUT_SCOPE,
+    keyHash,
+    requestHash: idempotencyRequestHash(String(license.id), String(license.price_cents), input.origin),
+  });
+  if ('error' in claim) {
+    await releaseCheckoutGuards(input.db, keyHash, exclusiveLock);
+    if (claim.error === 'schema_unavailable') return { status: 503, body: { error: 'idempotency_unavailable' } };
+    if (claim.error === 'in_progress' || claim.error === 'request_mismatch') {
+      return { status: 409, body: { error: 'checkout_in_progress' } };
+    }
+    return { status: 500, body: { error: 'Could not start checkout.' } };
+  }
+  if (!claim.claimed) {
+    if (exclusiveLock) await releaseExclusiveBeatLock(input.db, exclusiveLock);
+    return { status: 200, body: claim.result };
   }
 
   const { data: order, error } = await input.db.from('orders').insert({
@@ -188,7 +289,10 @@ export async function handleCheckout(input: {
     provider: 'stripe',
     total_cents: license.price_cents,
   }).select('*').single();
-  if (error || !order) return { status: 500, body: { error: 'Could not start checkout.' } };
+  if (error || !order) {
+    await releaseCheckoutGuards(input.db, keyHash, exclusiveLock);
+    return { status: 500, body: { error: 'Could not start checkout.' } };
+  }
 
   const { error: itemError } = await input.db.from('order_items').insert({
     order_id: order.id,
@@ -198,6 +302,7 @@ export async function handleCheckout(input: {
   });
   if (itemError) {
     await input.db.from('orders').update({ status: 'cancelled' }).eq('id', order.id);
+    await releaseCheckoutGuards(input.db, keyHash, exclusiveLock);
     return { status: 500, body: { error: 'Could not start checkout.' } };
   }
 
@@ -217,7 +322,12 @@ export async function handleCheckout(input: {
   const fetchImpl = input.fetchImpl || fetch;
   const sr = await fetchImpl('https://api.stripe.com/v1/checkout/sessions', {
     method: 'POST',
-    headers: { authorization: `Bearer ${String(input.stripeKey)}`, 'content-type': 'application/x-www-form-urlencoded' },
+    headers: {
+      authorization: `Bearer ${String(input.stripeKey)}`,
+      'content-type': 'application/x-www-form-urlencoded',
+      'Idempotency-Key': requestKey,
+      'Stripe-Version': STRIPE_API_VERSION,
+    },
     body: params,
     cache: 'no-store',
   });
@@ -225,10 +335,34 @@ export async function handleCheckout(input: {
   if (!sr.ok || !s.url) {
     await input.db.from('order_items').delete().eq('order_id', order.id);
     await input.db.from('orders').update({ status: 'cancelled' }).eq('id', order.id);
+    await releaseCheckoutGuards(input.db, keyHash, exclusiveLock);
     return { status: 502, body: { error: 'Payment could not be started.' } };
   }
   await input.db.from('orders').update({ provider_ref: s.id }).eq('id', order.id);
-  return { status: 200, body: { url: s.url } };
+
+  if (exclusiveLock) {
+    const attached = await attachExclusiveBeatLock(input.db, {
+      ...exclusiveLock,
+      licenseId: String(license.id),
+      orderId: String(order.id),
+    });
+    if (attached.error) {
+      await input.db.from('order_items').delete().eq('order_id', order.id);
+      await input.db.from('orders').update({ status: 'cancelled' }).eq('id', order.id);
+      await releaseCheckoutGuards(input.db, keyHash, exclusiveLock);
+      return { status: 500, body: { error: 'Could not finalise checkout.' } };
+    }
+  }
+
+  const result = { status: 200, body: { url: s.url } };
+  const recorded = await recordIdempotency(input.db, { scope: CHECKOUT_SCOPE, keyHash, result: result.body });
+  if (recorded.error) {
+    await input.db.from('order_items').delete().eq('order_id', order.id);
+    await input.db.from('orders').update({ status: 'cancelled' }).eq('id', order.id);
+    await releaseCheckoutGuards(input.db, keyHash, exclusiveLock);
+    return { status: 500, body: { error: 'Could not finalise checkout.' } };
+  }
+  return result;
 }
 
 export async function downloadMaster(input: {

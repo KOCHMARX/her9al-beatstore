@@ -42,6 +42,7 @@ test('claim-free creates a paid zero-cent entitlement and ignores client price/a
     beats: [{ id: BEAT }],
     orders: [],
     order_items: [],
+    beatstore_idempotency_keys: [],
   });
   const result = await claimFreeLicense({
     db,
@@ -64,12 +65,13 @@ test('claim-free is idempotent for an already-owned paid item', async () => {
     beats: [{ id: BEAT }],
     orders: [{ id: '66666666-6666-4666-8666-666666666666', user_id: BUYER, status: 'paid', provider: 'free', total_cents: 0 }],
     order_items: [{ id: ITEM, license_id: LICENSE, order: { user_id: BUYER, status: 'paid' } }],
+    beatstore_idempotency_keys: [],
   });
   const result = await claimFreeLicense({ db, user: { id: BUYER }, body: { license_id: LICENSE } });
   assert.equal(result.status, 200);
   assert.equal(result.body.item_id, ITEM);
   assert.equal(result.body.existing, true);
-  assert.equal(db.calls.filter(call => call.op === 'insert').length, 0);
+  assert.equal(db.calls.filter(call => call.op === 'insert' && call.table !== 'beatstore_idempotency_keys').length, 0);
 });
 
 test('claim-free rejects paid licenses and creates no order', async () => {
@@ -78,6 +80,7 @@ test('claim-free rejects paid licenses and creates no order', async () => {
     beats: [{ id: BEAT }],
     orders: [],
     order_items: [],
+    beatstore_idempotency_keys: [],
   });
   const result = await claimFreeLicense({ db, user: { id: BUYER }, body: { license_id: LICENSE } });
   assert.equal(result.status, 403);
@@ -91,6 +94,7 @@ test('claim-free rejects a missing private master with 409 and creates no order'
     beats: [{ id: BEAT }],
     orders: [],
     order_items: [],
+    beatstore_idempotency_keys: [],
   });
   const result = await claimFreeLicense({ db, user: { id: BUYER }, body: { license_id: LICENSE } });
   assert.equal(result.status, 409);
@@ -103,7 +107,7 @@ test('claim-free requires login and cleans up its order if the item insert fails
   assert.equal(anonymous.status, 401);
 
   const db = fakeDb(
-    { licenses: [{ ...FREE_LICENSE }], beats: [{ id: BEAT }], orders: [], order_items: [] },
+    { licenses: [{ ...FREE_LICENSE }], beats: [{ id: BEAT }], orders: [], order_items: [], beatstore_idempotency_keys: [] },
     { fail: (op, table) => op === 'insert' && table === 'order_items' ? { code: 'mock_insert_failed' } : undefined },
   );
   const result = await claimFreeLicense({ db, user: { id: BUYER }, body: { license_id: LICENSE } });
@@ -174,7 +178,7 @@ test('paid download only signs a private master for the owner of a paid order', 
 });
 
 test('checkout rejects free licenses before Stripe or any order, and paid checkout needs a key', async () => {
-  const freeDb = fakeDb({ licenses: [{ ...FREE_LICENSE }], beats: [{ id: BEAT }], orders: [], order_items: [] });
+  const freeDb = fakeDb({ licenses: [{ ...FREE_LICENSE }], beats: [{ id: BEAT }], orders: [], order_items: [], beatstore_idempotency_keys: [] });
   const free = await handleCheckout({
     db: freeDb,
     user: { id: BUYER },
@@ -191,6 +195,7 @@ test('checkout rejects free licenses before Stripe or any order, and paid checko
     beats: [{ id: BEAT }],
     orders: [],
     order_items: [],
+    beatstore_idempotency_keys: [],
   });
   const noKey = await handleCheckout({
     db: paidDb,
@@ -208,7 +213,7 @@ test('mocked paid checkout creates a pending order and cleans up when Stripe fai
   const fetchCalls: Array<{ url: string; body: URLSearchParams }> = [];
   const paidLicense = { ...FREE_LICENSE, price_cents: 2900, name: 'Standard' };
 
-  const okDb = fakeDb({ licenses: [{ ...paidLicense }], beats: [{ id: BEAT }], orders: [], order_items: [] });
+  const okDb = fakeDb({ licenses: [{ ...paidLicense }], beats: [{ id: BEAT }], orders: [], order_items: [], beatstore_idempotency_keys: [] });
   const ok = await handleCheckout({
     db: okDb,
     user: { id: BUYER, email: 'buyer@example.invalid' },
@@ -227,7 +232,7 @@ test('mocked paid checkout creates a pending order and cleans up when Stripe fai
   assert.equal(okDb.tables.orders[0].provider, 'stripe');
   assert.equal(okDb.tables.order_items[0].price_cents, 2900);
 
-  const failDb = fakeDb({ licenses: [{ ...paidLicense }], beats: [{ id: BEAT }], orders: [], order_items: [] });
+  const failDb = fakeDb({ licenses: [{ ...paidLicense }], beats: [{ id: BEAT }], orders: [], order_items: [], beatstore_idempotency_keys: [] });
   const failed = await handleCheckout({
     db: failDb,
     user: { id: BUYER },
@@ -251,4 +256,91 @@ test('G1.1 role hardening does not change Beatstore paid-entitlement rules', asy
   const refunded = fakeDb({ order_items: [paidItem('refunded')] });
   assert.equal((await downloadMaster({ db: refunded, user: { id: BUYER, role: 'owner' }, itemId: ITEM })).status, 404);
   assert.equal(refunded.storageCalls.length, 0, 'an owner role must not bypass paid-order status');
+});
+
+test('G1.4 concurrent free claims yield one entitlement and one idempotency effect', async () => {
+  const db = fakeDb({
+    licenses: [{ ...FREE_LICENSE }],
+    beats: [{ id: BEAT }],
+    orders: [],
+    order_items: [],
+    beatstore_idempotency_keys: [],
+  }, { unique: { beatstore_idempotency_keys: ['scope', 'key_hash'] } });
+  const claim = () => claimFreeLicense({
+    db,
+    user: { id: BUYER, role: 'customer' },
+    body: { license_id: LICENSE, idempotency_key: 'client-value-is-not-trusted' },
+  });
+  const results = await Promise.all([claim(), claim()]);
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const winner = results.find(result => result.status === 200);
+  const inProgress = results.find(result => result.status === 409);
+  assert.ok(winner?.body.item_id);
+  assert.equal(inProgress?.body.error, 'claim_in_progress');
+  assert.equal(db.tables.orders.length, 1);
+  assert.equal(db.tables.order_items.length, 1);
+  assert.equal(db.tables.beatstore_idempotency_keys.length, 1);
+  assert.equal(db.tables.beatstore_idempotency_keys[0].scope, 'free_claim');
+  assert.ok(db.tables.beatstore_idempotency_keys[0].response_snapshot);
+
+  const missingDb = fakeDb({
+    licenses: [{ ...FREE_LICENSE }],
+    beats: [{ id: BEAT }],
+    orders: [],
+    order_items: [],
+  }, { missingTables: ['beatstore_idempotency_keys'] });
+  const denied = await claimFreeLicense({ db: missingDb, user: { id: BUYER }, body: { license_id: LICENSE } });
+  assert.equal(denied.status, 503);
+  assert.equal(denied.body.error, 'idempotency_unavailable');
+  assert.equal(missingDb.tables.orders.length, 0);
+});
+
+test('G1.4 concurrent exclusive checkout claims yield one winner and a global beat conflict', async () => {
+  const exclusiveId = '77777777-7777-4777-8777-777777777777';
+  const exclusiveLicense = { ...FREE_LICENSE, id: exclusiveId, name: 'Exclusive', price_cents: 2900, is_exclusive: true };
+  const db = fakeDb({
+    licenses: [exclusiveLicense],
+    beats: [{ id: BEAT }],
+    orders: [],
+    order_items: [],
+    beatstore_idempotency_keys: [],
+    beat_exclusive_locks: [],
+  }, { unique: {
+    beatstore_idempotency_keys: ['scope', 'key_hash'],
+    beat_exclusive_locks: ['beat_id'],
+  } });
+  const checkout = (userId: string, idempotencyKey: string) => handleCheckout({
+    db,
+    user: { id: userId },
+    body: { license_id: exclusiveId },
+    stripeKey: 'sk_test_mock',
+    origin: 'https://preview.invalid',
+    idempotencyKey,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ id: 'cs_g14', url: 'https://checkout.invalid/g14' }) }),
+  });
+  const results = await Promise.all([checkout(BUYER, 'g14-exclusive-a'), checkout(OTHER, 'g14-exclusive-b')]);
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  assert.equal(db.tables.orders.length, 1);
+  assert.equal(db.tables.order_items.length, 1);
+  assert.equal(db.tables.beat_exclusive_locks.length, 1);
+
+  const missingLockDb = fakeDb({
+    licenses: [exclusiveLicense],
+    beats: [{ id: BEAT }],
+    orders: [],
+    order_items: [],
+    beatstore_idempotency_keys: [],
+  }, { missingTables: ['beat_exclusive_locks'] });
+  const blocked = await handleCheckout({
+    db: missingLockDb,
+    user: { id: BUYER },
+    body: { license_id: exclusiveId },
+    stripeKey: 'sk_test_mock',
+    origin: 'https://preview.invalid',
+    idempotencyKey: 'g14-exclusive-c',
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ url: 'https://checkout.invalid/g14' }) }),
+  });
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.body.error, 'exclusive_lock_unavailable');
+  assert.equal(missingLockDb.tables.orders.length, 0);
 });

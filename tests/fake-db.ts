@@ -9,6 +9,9 @@ export type FakeDbOptions = {
   signedUrlError?: any;
   downloads?: Record<string, Uint8Array>;
   uploads?: Record<string, Uint8Array>;
+  // Additive G1.4 test support: simulate DB unique constraints and absent objects.
+  unique?: Record<string, string[]>;
+  missingTables?: string[];
 };
 
 let nextId = 0;
@@ -54,6 +57,9 @@ export function fakeDb(seed: Record<string, Row[]>, options: FakeDbOptions = {})
     let singleMode: 'none' | 'single' | 'maybeSingle' = 'none';
 
     const execute = async () => {
+      if (options.missingTables?.includes(table)) {
+        return { data: null, error: { code: 'PGRST205', message: `Could not find the table 'public.${table}' in the schema cache` } };
+      }
       const failure = options.fail?.(op, table, payload);
       if (failure) return { data: null, error: failure };
       calls.push({ op, table, payload, filters: [...filters] });
@@ -62,6 +68,12 @@ export function fakeDb(seed: Record<string, Row[]>, options: FakeDbOptions = {})
       let rows: Row[] = [];
       if (op === 'insert') {
         const row = { ...(payload || {}) };
+        const uniqueKeys = options.unique?.[table];
+        if (uniqueKeys?.length && (tables[table] || []).some(existing =>
+          uniqueKeys.every(key => String(existing[key]) === String(row[key]))
+        )) {
+          return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+        }
         if (!row.id) row.id = mockUuid();
         tables[table].push(row);
         rows = [row];

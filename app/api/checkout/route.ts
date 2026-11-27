@@ -23,6 +23,7 @@ export async function POST(req: NextRequest) {
     fetchImpl: fetch,
     origin: appOrigin(req),
     storeCurrency: process.env.STORE_CURRENCY,
+    idempotencyKey: req.headers.get('idempotency-key'),
   });
   if (!result.body?.url) return NextResponse.json(result.body, { status: result.status });
   return NextResponse.json({ url: result.body.url }, { headers: { 'Cache-Control': 'no-store' } });

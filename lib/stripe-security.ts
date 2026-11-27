@@ -1,5 +1,9 @@
 import crypto from 'crypto';
 
+// Local pinned default for hand-rolled Stripe requests. It is not provider-confirmed:
+// the official SDK/webhook helper remains BLOCKED until dependency approval.
+export const STRIPE_API_VERSION = '2024-06-20';
+
 export function validStripeSignature(
   raw: string,
   header: string,

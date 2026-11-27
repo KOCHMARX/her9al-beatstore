@@ -5,10 +5,12 @@ import { adminDb } from '@/lib/db';
 import { GENRES } from '@/lib/catalog';
 import {
   ART_TYPES, AUDIO_TYPES, LANGUAGES, PLATFORMS, RELEASE_TYPES, LIMITS,
-  clean, isValidReleaseDate, Track,
+  clean, isValidReleaseDate, normalizeIsrc, validateReleaseIsrcs, Track,
 } from '@/lib/distribution';
 import { rateLimit, rateLimitDeniedResponse, rejectCrossSite, isUuid } from '@/lib/api-security';
 import { verifyOwnedStorageObject, verifyReleaseArtwork } from '@/lib/storage-object';
+import { verifyRegisteredAssets } from '@/lib/distribution-assets';
+import { hasVerifiedRightsEvidence } from '@/lib/distribution-rights';
 import { canArtistEdit } from '@/lib/release-workflow';
 import { applyReleaseTransition, createReleaseWithAudit } from '@/lib/release-transition';
 
@@ -43,8 +45,11 @@ async function validateDraft(db: ReturnType<typeof adminDb>, body: any, userId: 
     title: clean(track?.title, 120),
     audio_path: clean(track?.audio_path, 300),
     explicit: !!track?.explicit,
+    isrc: normalizeIsrc(track?.isrc),
   }));
   if (tracks.some(track => !track.title)) return { error: 'Every track needs a title.' };
+  const isrcError = validateReleaseIsrcs(tracks, false);
+  if (isrcError) return { error: isrcError };
   if (new Set(tracks.map(track => track.audio_path).filter(Boolean)).size !== tracks.map(track => track.audio_path).filter(Boolean).length) {
     return { error: 'Each track must use a separate audio file.' };
   }
@@ -100,7 +105,25 @@ async function validateSubmission(db: ReturnType<typeof adminDb>, body: any, use
   }
   if (!payload.cover_path) return { error: 'Upload a valid cover image.' };
   if (!(payload.platforms as string[]).length) return { error: 'Select at least one platform.' };
+  const isrcError = validateReleaseIsrcs(payload.tracks as Track[], true);
+  if (isrcError) return { error: isrcError };
+
+  // Every referenced object must have been received and registered by a verified
+  // upload. Storage metadata alone is not enough to leave Draft.
+  const verifiedPaths = [
+    ...(payload.tracks as Track[]).map(track => track.audio_path),
+    payload.cover_path as string,
+  ];
+  if (!(await verifyRegisteredAssets(db, userId, verifiedPaths))) {
+    return { error: 'Upload and verify every audio file and cover before submitting.' };
+  }
+
+  // rights_confirmed is an attestation only. A staff-verified evidence decision is
+  // required before a release can leave Draft; legal wording remains lawyer-gated.
   if (body.rights_confirmed !== true) return { error: 'You must confirm you own all rights to this music.' };
+  if (!(await hasVerifiedRightsEvidence(db, userId))) {
+    return { error: 'Verified rights evidence is required before submission.' };
+  }
   if (!payload.release_date) return { error: 'Choose a valid release date at least 7 days from today.' };
   payload.label = payload.label || primaryArtist;
   payload.copyright_line = payload.copyright_line || `℗ ${new Date().getFullYear()} ${primaryArtist}`;

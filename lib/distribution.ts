@@ -44,6 +44,35 @@ export function canonicalUploadType(kind: 'audio' | 'art', _value: unknown, file
   return '';
 }
 
+// ISRC (ISO 3901): 2-char country, 3-char registrant, 2-digit year, 5-char
+// designation, then one weighted mod-10 check digit. Browser formatting such as
+// hyphens/spaces is normalised away before validation or storage.
+export function normalizeIsrc(value: unknown) {
+  return clean(value, 24).toUpperCase().replace(/[\s-]/g, '');
+}
+
+export function isValidIsrc(value: unknown) {
+  const isrc = normalizeIsrc(value);
+  if (!/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)) return false;
+  let total = 0;
+  for (let i = 0; i < 11; i += 1) {
+    const character = isrc[i];
+    const numeric = /\d/.test(character) ? Number(character) : character.charCodeAt(0) - 55;
+    const product = numeric * (i % 2 === 0 ? 1 : 2);
+    total += Math.floor(product / 10) + (product % 10);
+  }
+  const checkDigit = (10 - (total % 10)) % 10;
+  return checkDigit === Number(isrc[11]);
+}
+
+export function validateReleaseIsrcs(tracks: readonly { isrc?: unknown }[], required: boolean) {
+  const values = tracks.map(track => normalizeIsrc(track.isrc));
+  if (required && values.some(value => !isValidIsrc(value))) return 'Every track needs a valid ISRC.';
+  const provided = values.filter(Boolean);
+  if (new Set(provided).size !== provided.length) return 'Each track needs a unique ISRC.';
+  return null;
+}
+
 export function isValidReleaseDate(value: unknown, now = new Date()) {
   const date = clean(value, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;

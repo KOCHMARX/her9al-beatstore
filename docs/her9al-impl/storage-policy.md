@@ -11,6 +11,10 @@ This document records the intended least-privilege object policy for the six exi
 | `release-art` | Public release images | `SELECT` all; `INSERT` only into the signed-in artist's own top-level folder | No anon write; artwork bytes are verified server-side |
 | `release-audio` | Private masters | Explicit restrictive `USING (false)` / `WITH CHECK (false)` for `ALL` | Signed URLs issued only by server/admin routes; direct browser reads denied |
 
+## G1.3 MIME declarations (draft only)
+
+`supabase/v15_g13_bucket_mime.sql` is a separate additive draft that declares `allowed_mime_types` and `file_size_limit` for every existing public bucket (`beat-covers`, `beat-previews`, `profile-avatars`, `release-art`). `supabase/v15_g13_asset_rights.sql` declares the private `release-rights` bucket for rights evidence. Both remain `NOT APPLIED`; no live storage setting was read or changed. Server upload routes verify canonical MIME and actual bytes before any object write.
+
 ## Authorized G2 probes (not run)
 
 These probes require a separately approved dedicated Preview/Staging project and read-only access. They are not evidence of the current live state.

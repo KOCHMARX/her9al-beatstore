@@ -1,25 +1,21 @@
 'use client';
 
 import SiteHeader from '@/components/SiteHeader';
-import { createClient } from '@supabase/supabase-js';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Disc3, Music2, Plus, Trash2, User, UploadCloud } from 'lucide-react';
 import { GENRES } from '@/lib/catalog';
 import { EDITABLE_STATUSES, PLATFORMS, LANGUAGES, STATUS_LABEL } from '@/lib/distribution';
 
-type TrackRow = { title: string; audio_path: string; fileName: string; explicit: boolean; busy: boolean };
-const emptyTrack = (): TrackRow => ({ title: '', audio_path: '', fileName: '', explicit: false, busy: false });
+type TrackRow = { title: string; isrc: string; audio_path: string; fileName: string; explicit: boolean; busy: boolean };
+const emptyTrack = (): TrackRow => ({ title: '', isrc: '', audio_path: '', fileName: '', explicit: false, busy: false });
 
 async function upload(kind: 'audio' | 'art', file: File) {
-  const r = await fetch('/api/distribution/upload', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kind, name: file.name, contentType: file.type, size: file.size }),
-  });
+  const form = new FormData();
+  form.set('kind', kind);
+  form.set('file', file);
+  const r = await fetch('/api/distribution/upload', { method: 'POST', body: form });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || 'Upload failed.');
-  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
-  const { error } = await sb.storage.from(j.bucket).uploadToSignedUrl(j.path, j.token, file, { contentType: j.contentType });
-  if (error) throw new Error(error.message);
   return j as { path: string; publicUrl: string | null; contentType: string };
 }
 
@@ -48,6 +44,8 @@ export default function Studio() {
   const [cover, setCover] = useState<{ url: string; path: string; busy: boolean }>({ url: '', path: '', busy: false });
   const [platforms, setPlatforms] = useState<string[]>(['Spotify', 'Apple Music']);
   const [rights, setRights] = useState(false);
+  const [rightsClaims, setRightsClaims] = useState<any[]>([]);
+  const [rightsKind, setRightsKind] = useState('master');
   const [mine, setMine] = useState<any[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [detail, setDetail] = useState<any | null>(null);
@@ -59,6 +57,15 @@ export default function Studio() {
     if (!r.ok) throw new Error(body.error || 'Could not load releases.');
     return body;
   }).then(j => { if (j) setMine(j.releases || []); }).catch(e => setErr(e.message)), []);
+
+  const loadRights = useCallback(() => fetch('/api/distribution/rights', { cache: 'no-store' })
+    .then(async r => {
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.error || 'Could not load rights evidence.');
+      return body;
+    })
+    .then(j => setRightsClaims(j.claims || []))
+    .catch(e => setErr(e.message)), []);
 
   useEffect(() => {
     fetch('/api/distribution/artist', { cache: 'no-store' }).then(async r => {
@@ -76,8 +83,8 @@ export default function Studio() {
       }
       setReady(true);
     }).catch(e => setErr(e.message));
-    loadMine();
-  }, [loadMine]);
+    loadMine(); loadRights();
+  }, [loadMine, loadRights]);
 
   const saveProfile = async () => {
     setBusy(true); setErr(''); setMsg('');
@@ -120,7 +127,7 @@ export default function Studio() {
     setBusy(true); setErr(''); setMsg('');
     const body = {
       ...rel, cover_path: cover.path, platforms, rights_confirmed: rights,
-      tracks: tracks.map(({ title, audio_path, explicit }) => ({ title, audio_path, explicit })),
+      tracks: tracks.map(({ title, isrc, audio_path, explicit }) => ({ title, isrc, audio_path, explicit })),
       ...(editingId ? { id: editingId, submit: submitForReview } : { save_draft: !submitForReview }),
     };
     const r = await fetch('/api/distribution/releases', {
@@ -148,6 +155,20 @@ export default function Studio() {
     setBusy(false);
   };
 
+  const uploadRightsEvidence = async (kind: string, f?: File) => {
+    if (!f) return;
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      const form = new FormData(); form.set('kind', kind); form.set('file', f);
+      const r = await fetch('/api/distribution/rights', { method: 'POST', body: form });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Could not upload evidence.');
+      setMsg('Evidence submitted for review. Submission is blocked until it is verified.');
+      await loadRights();
+    } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+
   const openDetail = async (id: string) => {
     setErr('');
     try {
@@ -170,7 +191,7 @@ export default function Studio() {
         genre: d.genre || 'Hip Hop', language: d.language || 'English', release_date: d.release_date || '',
         label: d.label || '', copyright_line: d.copyright_line || '',
       });
-      const nextTracks = (d.tracks || []).map((t: any) => ({ title: t.title || '', audio_path: t.audio_path || '', fileName: '', explicit: !!t.explicit, busy: false }));
+      const nextTracks = (d.tracks || []).map((t: any) => ({ title: t.title || '', isrc: t.isrc || '', audio_path: t.audio_path || '', fileName: '', explicit: !!t.explicit, busy: false }));
       setTracks(nextTracks.length ? nextTracks : [emptyTrack()]);
       setCover({ url: d.cover_url || '', path: d.cover_path || '', busy: false });
       setPlatforms(d.platforms || []); setRights(!!d.rights_confirmed); setEditingId(d.id);
@@ -180,6 +201,7 @@ export default function Studio() {
   };
 
   const uploading = cover.busy || tracks.some(t => t.busy);
+  const rightsVerified = rightsClaims.some(claim => claim.state === 'verified' && claim.evidence_path && claim.sha256);
   const togglePlatform = (x: string) => setPlatforms(s => s.includes(x) ? s.filter(y => y !== x) : [...s, x]);
 
   return (
@@ -259,6 +281,7 @@ export default function Studio() {
               <div className="dist-track" key={i}>
                 <b>{i + 1}</b>
                 <input aria-label={`Track ${i + 1} title`} placeholder="Track title" value={t.title} onChange={e => setTracks(s => s.map((x, k) => k === i ? { ...x, title: e.target.value } : x))} />
+                <input aria-label={`Track ${i + 1} ISRC`} placeholder="ISRC (e.g. US-AAA-77-00000)" maxLength={14} value={t.isrc} onChange={e => setTracks(s => s.map((x, k) => k === i ? { ...x, isrc: e.target.value } : x))} />
                 <label className="secondary small dist-file" tabIndex={0} aria-label={`Upload audio for track ${i + 1}`} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget.querySelector('input') as HTMLInputElement)?.click(); } }}>{t.busy ? 'Uploading…' : t.audio_path ? `✓ ${t.fileName.slice(0, 22)}` : 'Upload WAV/FLAC/MP3'}
                   <input className="hidden-file" type="file" accept=".wav,.flac,.mp3,audio/wav,audio/flac,audio/mpeg" onChange={e => { pickAudio(i, e.target.files?.[0]); e.target.value = ''; }} /></label>
                 <label className="dist-check"><input type="checkbox" checked={t.explicit} onChange={e => setTracks(s => s.map((x, k) => k === i ? { ...x, explicit: e.target.checked } : x))} /> Explicit</label>
@@ -272,8 +295,21 @@ export default function Studio() {
 
             <label className="dist-check dist-rights"><input type="checkbox" checked={rights} onChange={e => setRights(e.target.checked)} />
               I confirm I own or control 100% of the rights to this music (including beats and samples) and have the licenses needed to distribute it.</label>
+            <div className="wide-field">
+              <p className="profile-help">Rights evidence (draft wording; legal acceptance remains pending): upload private proof for masters, beats, samples, features or licences. The checkbox above is only an attestation; staff verification is required before Submit.</p>
+              <select aria-label="Rights evidence type" value={rightsKind} onChange={e => setRightsKind(e.target.value)}>
+                <option value="master">Master rights</option><option value="beat">Beat licence</option>
+                <option value="sample">Sample clearance</option><option value="feature">Feature agreement</option>
+                <option value="license">Other licence</option>
+              </select>
+              <label className="secondary small dist-file" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget.querySelector('input') as HTMLInputElement)?.click(); } }}>
+                Upload evidence (PDF/PNG/JPG)
+                <input className="hidden-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={e => { uploadRightsEvidence(rightsKind, e.target.files?.[0]); e.target.value = ''; }} />
+              </label>
+              <p className="profile-help" role="status">Evidence status: {rightsVerified ? 'Verified by HER9AL review' : rightsClaims.length ? String(rightsClaims[0].state).replace('_', ' ') : 'Not submitted'}</p>
+            </div>
             <div className="cta">
-              <button className="primary" disabled={busy || uploading || !rights || !rel.title.trim() || !rel.release_date || !cover.path || tracks.some(t => !t.title.trim() || !t.audio_path)} onClick={() => sendRelease(true)}>
+              <button className="primary" disabled={busy || uploading || !rights || !rightsVerified || !rel.title.trim() || !rel.release_date || !cover.path || tracks.some(t => !t.title.trim() || !t.audio_path || !t.isrc.trim())} onClick={() => sendRelease(true)}>
                 {busy ? 'Saving…' : uploading ? 'Uploading files…' : editingId ? 'Save changes & resubmit' : 'Submit for review'}
               </button>
               <button className="secondary small" disabled={busy || uploading || !rel.title.trim()} onClick={() => sendRelease(false)}>

@@ -1,6 +1,6 @@
 // Minimal in-memory Supabase-shaped DB used only by unit tests. No network or real DB access.
 type Row = Record<string, any>;
-type Filter = { field: string; value: any };
+type Filter = { field: string; value: any; values?: any[] };
 
 export type FakeDbOptions = {
   fail?: (op: string, table: string, payload: any) => any | undefined;
@@ -8,6 +8,7 @@ export type FakeDbOptions = {
   signedUrls?: Record<string, string>;
   signedUrlError?: any;
   downloads?: Record<string, Uint8Array>;
+  uploads?: Record<string, Uint8Array>;
 };
 
 let nextId = 0;
@@ -26,10 +27,15 @@ function readPath(row: any, path: string): any {
 }
 
 function matches(row: Row, filters: Filter[]) {
-  return filters.every(({ field, value }) => {
-    const actual = readPath(row, field);
-    if (Array.isArray(actual)) return actual.some(item => String(item) === String(value));
-    return actual === value;
+  return filters.every(filter => {
+    const actual = readPath(row, filter.field);
+    if ('values' in filter) {
+      const values = filter.values || [];
+      if (Array.isArray(actual)) return actual.some(item => values.some(value => String(item) === String(value)));
+      return values.some(value => actual === value);
+    }
+    if (Array.isArray(actual)) return actual.some(item => String(item) === String(filter.value));
+    return actual === filter.value;
   });
 }
 
@@ -78,6 +84,7 @@ export function fakeDb(seed: Record<string, Row[]>, options: FakeDbOptions = {})
 
     const query: any = {
       eq(field: string, value: any) { filters.push({ field, value }); return query; },
+      in(field: string, values: any[]) { filters.push({ field, value: values, values }); return query; },
       order() { return query; },
       limit(count: number) { limitCount = count; return query; },
       select() { return query; },
@@ -110,9 +117,22 @@ export function fakeDb(seed: Record<string, Row[]>, options: FakeDbOptions = {})
           const storageTables = (tables.__storage__ || {}) as unknown as Record<string, Row[]>;
           return Promise.resolve({ data: storageTables[bucket] || [], error: null });
         },
+        upload(path: string, bytes: Uint8Array, uploadOptions?: { contentType?: string; upsert?: boolean }) {
+          storageCalls.push({ bucket, op: 'upload', path, expires: uploadOptions });
+          if (options.uploads) options.uploads[path] = bytes;
+          return Promise.resolve({ data: { path }, error: null });
+        },
+        remove(paths: string[]) {
+          storageCalls.push({ bucket, op: 'remove', path: paths.join(',') });
+          for (const path of paths) {
+            if (options.uploads) delete options.uploads[path];
+            if (options.downloads) delete options.downloads[path];
+          }
+          return Promise.resolve({ data: paths.map(path => ({ path })), error: null });
+        },
         download(path: string) {
           storageCalls.push({ bucket, op: 'download', path });
-          const bytes = options.downloads?.[path];
+          const bytes = options.downloads?.[path] || options.uploads?.[path];
           if (!bytes) return Promise.resolve({ data: null, error: { code: 'not_found' } });
           return Promise.resolve({
             data: { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) },

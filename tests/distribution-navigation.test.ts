@@ -105,6 +105,7 @@ test('responsive Distribution and navigation styles are preserved', () => {
   assert.match(css, /@media\(max-width:600px\)\{[^{}]*\.dist-grid/);
   assert.match(css, /@media\(max-width:850px\)\{/);
   assert.match(css, /\.navlinks\{flex-wrap:wrap/);
+  assert.equal(/align-items:end/.test(css), false, 'use flex-end to avoid mixed-support autoprefixer warnings');
 });
 
 test('Beatstore dashboard and library links are unchanged', () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { AUDIO_TYPES, cleanUrl, isValidReleaseDate } from '../lib/distribution.ts';
 import { allowedAdminStatuses, canAdminDeliver, canAdminReview, canArtistEdit, reviewReason } from '../lib/release-workflow.ts';
@@ -48,16 +49,37 @@ test('artist links accept only http/https and workflow gates reject unsafe trans
   assert.equal(cleanUrl('data:text/html,payload'), '');
 
   assert.equal(canArtistEdit('draft'), true);
-  assert.equal(canArtistEdit('rejected'), true);
+  assert.equal(canArtistEdit('rejected'), false);
   assert.equal(canArtistEdit('submitted'), false);
   assert.equal(canAdminReview('submitted'), true);
   assert.equal(canAdminReview('draft'), false);
   assert.equal(canAdminDeliver('approved'), true);
   assert.equal(canAdminDeliver('in_review'), false);
   assert.deepEqual(allowedAdminStatuses('rejected'), []);
-  assert.ok(allowedAdminStatuses('submitted').includes('rejected'));
+  assert.ok(allowedAdminStatuses('submitted').includes('in_review'));
   assert.equal(reviewReason('rejected', '  Fix the master.  '), 'Fix the master.');
   assert.equal(reviewReason('approved', 'Stale rejection reason'), '');
   assert.equal(isValidReleaseDate('2026-12-10', new Date('2026-11-26T00:00:00.000Z')), true);
   assert.equal(isValidReleaseDate('2026-12-01', new Date('2026-11-26T00:00:00.000Z')), false);
+});
+
+test('release routes never write status without its append-only audit row', () => {
+  const paths = [
+    'app/api/admin/releases/route.ts',
+    'app/api/distribution/releases/route.ts',
+  ];
+  for (const path of paths) {
+    const source = readFileSync(path, 'utf8');
+    assert.equal(
+      source.includes("from('release_events').insert"),
+      false,
+      `${path} still inserts audit rows outside the atomic RPC`,
+    );
+    assert.equal(
+      source.includes('HER9AL RELEASE AUDIT EVENT SKIPPED'),
+      false,
+      `${path} still treats audit loss as best-effort`,
+    );
+    assert.match(source, /applyReleaseTransition|createReleaseWithAudit/);
+  }
 });

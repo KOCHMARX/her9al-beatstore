@@ -1,4 +1,5 @@
-import { ADMIN_REVIEW_STATUSES, DELIVERY_STATUSES, EDITABLE_STATUSES } from './distribution.ts';
+import { DELIVERY_STATUSES, EDITABLE_STATUSES } from './distribution.ts';
+import { STATUS_MACHINE_TRANSITIONS } from './status-machine.ts';
 
 const REVIEW_INPUT_STATUSES = ['submitted', 'in_review'] as const;
 const DELIVERY_INPUT_STATUSES = ['approved', 'delivered'] as const;
@@ -18,10 +19,8 @@ export function canAdminDeliver(status: unknown): boolean {
 }
 
 export function allowedAdminStatuses(status: unknown): string[] {
-  if (canAdminReview(status)) return [...ADMIN_REVIEW_STATUSES];
-  if (status === 'approved') return ['delivered'];
-  if (status === 'delivered') return ['live'];
-  return [];
+  if (typeof status !== 'string') return [];
+  return [...(STATUS_MACHINE_TRANSITIONS[status] || [])];
 }
 
 export function isDeliveryStatus(status: unknown): boolean {

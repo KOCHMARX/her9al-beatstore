@@ -27,6 +27,7 @@ This is the live resume record for the v2 software-development authorization. It
 | G0 proposed G1.1–G1.4 only; v2 authorizes G1.1–G1.6. | v2 governs scope. G1.5/G1.6 are additive, inert, server-flag-gated, and fail closed; they do not claim provider delivery, DSP agreements, real royalties, or payouts. |
 | §6.7 says no database may receive a migration; v2 allows additive-only migrations on a new disposable local DB. | Stricter rule governs: no migration is applied to any database. New session/bootstrap/token paths fail closed when their additive objects are absent; deployment is not authorized. DB-dependent proofs (RLS, atomicity, concurrency, constraints) are `IMPLEMENTED — NOT VERIFIED`, never `FIXED`. Mocks do not prove database behaviour. |
 | §6.7 says no code should break the current schema before its migration; G1.1 requires server-side session revocation tables. | No migration was applied and no deployment is authorized. The new `dist_sessions` lookup rejects tokens closed if the table is absent rather than granting access; full runtime acceptance is deferred to the separately approved G2 migration gate. |
+| §6.7 says no code should break the current schema before its migration; G1.2 requires atomic status+audit RPCs. | No migration was applied and no deployment is authorized. Release create/status routes fail closed with a 503 when `v14_g12_workflow.sql` is absent; they do not fall back to best-effort audit writes. Full runtime acceptance is deferred to the separately approved G2 migration gate. |
 
 ## 2. Environment/service preflight
 
@@ -64,6 +65,22 @@ Inspected in the isolated copy before any test or build:
 | DB-dependent proof | `IMPLEMENTED — NOT VERIFIED` — `supabase/v13_g11_security.sql` is an unapplied draft; no migration ran on any database |
 | Generated build artefact | `next-env.d.ts` was restored byte-for-byte after `next build`; it is not part of the G1.1 patch |
 
+## 3B. G1.2 verification results
+
+| Check | Result |
+|---|---|
+| `npm test` | PASS — 77 tests, 77 pass, 0 fail, 0 skipped (G1.1's 64 tests preserved) |
+| `npx tsc --noEmit` | PASS — exit 0 |
+| `npx eslint .` | PASS — exit 0 |
+| `npm run build` | PASS — exit 0; 45 static/dynamic routes; 0 warnings after environment variables were cleared in the shell only |
+| `npm run test:smoke` | PASS — “Integration smoke passed: 10 pages, protected APIs, OAuth state, CSRF, webhook, and headers.” |
+| Named G1.2 tests | PASS — `tests/release-transition.test.ts`, `tests/status-machine.test.ts`, `tests/distribution-routes.test.ts`, `tests/design-policy.test.ts` |
+| Atomicity proof scope | `IMPLEMENTED — NOT VERIFIED` — fake-DB RPC tests prove routes make one call and fail closed; they do not prove PostgreSQL transaction rollback or trigger behaviour |
+| Append-only proof scope | `IMPLEMENTED — NOT VERIFIED` — `supabase/v14_g12_workflow.sql` is an unapplied draft; no trigger was exercised against a real database |
+| Storage policy proof scope | `IMPLEMENTED — NOT VERIFIED` for SQL/static probes only; live `storage.objects` RLS probes are `BLOCKED` until the separately authorized G2 gate |
+| Status machines | PASS locally — exact review/delivery/takedown names and transitions from `07-ux.md` §9 are encoded in `lib/status-machine.ts` and reflected in `STATUS_LABEL`, admin options, and the admin queue response |
+| Beatstore regression | PASS — all Beatstore and design-token tests remain green |
+
 ## 4. Status vocabulary
 
 Only these statuses are used: `FIXED — IMPLEMENTED AND VERIFIED`, `IMPLEMENTED — NOT VERIFIED`, `BLOCKED`, `NOT IMPLEMENTED`. A finding is never `FIXED` until its named regression test is executed and passes locally. A mock does not prove database behavior.
@@ -89,12 +106,12 @@ Only these statuses are used: `FIXED — IMPLEMENTED AND VERIFIED`, `IMPLEMENTED
 | 3.8 | G1.3 | ISRC format/checksum capture and submit guard | `NOT IMPLEMENTED` |
 | 3.9 | G1.6 | Integer-minor-unit royalty mechanics and HYPOTHETICAL reconciliation only | `BLOCKED` for real results; inert mechanics `NOT IMPLEMENTED` |
 | 3.10 | G1.4 | Insert-first free-claim idempotency plus additive DB constraint design | `NOT IMPLEMENTED` |
-| 3.11 / 3A.4 | G1.2 | Atomic status+event helper; audit failure aborts status change; append-only trigger design | `NOT IMPLEMENTED` |
+| 3.11 / 3A.4 | G1.2 | Atomic status+event helper; audit failure aborts status change; append-only trigger design | `IMPLEMENTED — NOT VERIFIED` — `tests/release-transition.test.ts` and route static guards pass locally; no migration applied, so real rollback and trigger rejection remain unverified |
 | 3A.1 | G1.3 | Public bucket MIME allowlist declarations in additive draft SQL (not applied) | `NOT IMPLEMENTED` |
 | 3A.5 | G1.1 | Generic public beat-detail error response | `FIXED — IMPLEMENTED AND VERIFIED` — `tests/api-contracts.test.ts` passes; no DB dependency |
 | 3A.6 | G1.1 | POST-only logout with CSRF; session `Cache-Control: no-store`; OAuth PKCE policy | `IMPLEMENTED — NOT VERIFIED` — local route/PKCE tests pass; live provider PKCE support and cookie behaviour not verified |
 | 3A.7 | G1.4 | Stripe helper/idempotency-key coverage without changing dependencies | `NOT IMPLEMENTED` |
-| 3A.8 | G1.2 | Storage policy design/probe definitions only; live application deferred | `IMPLEMENTED — NOT VERIFIED` for design only; live state `BLOCKED` |
+| 3A.8 | G1.2 | Storage policy design/probe definitions only; live application deferred | `IMPLEMENTED — NOT VERIFIED` for draft SQL, matrix and static probes; live application/verification `BLOCKED` by `O-04`/`O-27` until G2 |
 
 ## 6. Work log
 
@@ -102,7 +119,9 @@ Only these statuses are used: `FIXED — IMPLEMENTED AND VERIFIED`, `IMPLEMENTED
 - 2026-11-27: Isolated copy created; environment/service preflight completed; baseline tests, typecheck, lint, build, and smoke all PASS.
 - 2026-11-27: G1.1 implemented with failing-first named regressions: owner role protection, one-time provider-keyed bootstrap, fail-closed shared rate limiting with 503 on backend outage, explicit CSRF origins, hashed expiring verification/reset tokens, TOTP step-up, server session revocation, POST-only logout, no-store session response, OAuth PKCE, and generic beat-detail errors. Beatstore paid-entitlement preservation test added and passing.
 - 2026-11-27: Additive draft `supabase/v13_g11_security.sql` written but NOT APPLIED. No dependency, env, remote setting, storage, or database change was made.
+- 2026-11-27: G1.1 patch saved outside the repository at `C:\Users\user\Documents\HER9AL-G1-Patches\g1.1-20261127-051747\g1.1.patch`; SHA-256 `1527d125ee25235cf7085c61c95f0c03b8a893f3563f21062a3651157bff5f79`; 55 file diffs; 0 `docs/her9al-g0/` diff paths. Local commit `65367c992e8e4de2aca0e099583fd2b00c80036a` created with explicit paths only.
+- 2026-11-27: G1.2 implemented with failing-first named tests: one-RPC release creation and status transitions, fail-closed 503 when the atomic migration is absent, authoritative status names/transitions, append-only trigger draft, and storage policy matrix/probes. `supabase/v14_g12_workflow.sql` and `supabase/v14_g12_storage_policies.sql` are NOT APPLIED drafts. No dependency, env, remote setting, live storage, or database change was made.
 
 ## 7. Resume point
 
-G1.1 is complete locally. Next task: save the outside-repo G1.1 patch with SHA-256, stage only the explicit G1.1 paths, inspect the staged diff, and make one local commit on `feature/distribution-room`. Then continue with G1.2 (atomic status + append-only audit design, storage policy documentation/probes, status-machine names). Do not stage or commit the pre-existing G0 reports under `docs/her9al-g0/`.
+G1.2 is complete locally. Next task: save the outside-repo G1.2 patch with SHA-256, stage only the explicit G1.2 paths, inspect the staged diff, and make one local commit on `feature/distribution-room`. Then continue with G1.3 (verified upload bytes, canonical MIME/size, rights-evidence mechanics, ISRC capture, and public bucket MIME declarations). Do not stage or commit the pre-existing G0 reports under `docs/her9al-g0/`.

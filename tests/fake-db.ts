@@ -4,6 +4,7 @@ type Filter = { field: string; value: any };
 
 export type FakeDbOptions = {
   fail?: (op: string, table: string, payload: any) => any | undefined;
+  rpc?: (name: string, args: Record<string, any>) => any | Promise<any>;
   signedUrls?: Record<string, string>;
   signedUrlError?: any;
   downloads?: Record<string, Uint8Array>;
@@ -127,6 +128,11 @@ export function fakeDb(seed: Record<string, Row[]>, options: FakeDbOptions = {})
     storageCalls,
     tables,
     storage,
+    async rpc(name: string, args: Record<string, any>) {
+      calls.push({ op: 'rpc', table: name, payload: args, filters: [] });
+      if (options.rpc) return await options.rpc(name, args);
+      return { data: null, error: { code: 'PGRST202' } };
+    },
     from(table: string) {
       return {
         select() { return makeQuery(table, 'select', null); },

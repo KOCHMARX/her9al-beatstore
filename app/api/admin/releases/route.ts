@@ -4,7 +4,9 @@ import { adminDb } from '@/lib/db';
 import { ADMIN_REVIEW_STATUSES, DELIVERY_STATUSES, STATUS_LABEL, clean, cleanUrl, Track } from '@/lib/distribution';
 import { buildDeliveryPackage } from '@/lib/distributor';
 import { isUuid, rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
-import { artistVisibleAuditNote, buildAuditEvent, canAdminDeliver, canAdminReview, reviewReason } from '@/lib/release-workflow';
+import { allowedAdminStatuses, artistVisibleAuditNote, canAdminDeliver, reviewReason } from '@/lib/release-workflow';
+import { applyReleaseTransition } from '@/lib/release-transition';
+import { DELIVERY_MACHINE_NAMES, REVIEW_MACHINE_NAMES, TAKEDOWN_MACHINE_NAMES } from '@/lib/status-machine';
 
 export const runtime = 'nodejs';
 
@@ -56,7 +58,16 @@ export async function GET() {
       package: buildDeliveryPackage(release, artist),
     };
   });
-  return NextResponse.json({ releases: output, viewerRole: user.role, statusLabels: STATUS_LABEL }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({
+    releases: output,
+    viewerRole: user.role,
+    statusLabels: STATUS_LABEL,
+    statusMachines: {
+      review: REVIEW_MACHINE_NAMES,
+      delivery: DELIVERY_MACHINE_NAMES,
+      takedown: TAKEDOWN_MACHINE_NAMES,
+    },
+  }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -87,8 +98,8 @@ export async function PATCH(req: NextRequest) {
   const { data: current } = await db.from('releases').select('status').eq('id', body.id).maybeSingle();
   if (!current) return NextResponse.json({ error: 'Release not found.' }, { status: 404 });
   const target = String(body.status);
-  if ((ADMIN_REVIEW_STATUSES as readonly string[]).includes(target) && !canAdminReview(current.status)) {
-    return NextResponse.json({ error: 'This release cannot be reviewed from its current status.' }, { status: 409 });
+  if (!allowedAdminStatuses(current.status).includes(target)) {
+    return NextResponse.json({ error: 'This status transition is not allowed by the review machine.' }, { status: 409 });
   }
   if ((DELIVERY_STATUSES as readonly string[]).includes(target) && !canAdminDeliver(current.status)) {
     return NextResponse.json({ error: 'Delivery can only be recorded after approval.' }, { status: 409 });
@@ -116,33 +127,15 @@ export async function PATCH(req: NextRequest) {
   };
   if ((DELIVERY_STATUSES as readonly string[]).includes(body.status)) patch.delivered_at = now;
 
-  let { data, error } = await db.from('releases').update(patch).eq('id', body.id).select('id').maybeSingle();
-  if (error?.code === '42703') {
-    if (needsReason) {
-      return NextResponse.json({ error: 'Reasons require the v12 workflow schema on this project.' }, { status: 503 });
-    }
-    const legacy = { ...patch };
-    delete legacy.reject_reason;
-    delete legacy.private_note;
-    ({ data, error } = await db.from('releases').update(legacy).eq('id', body.id).select('id').maybeSingle());
-  }
-  if (error) {
-    console.error('HER9AL RELEASE REVIEW ERROR', { code: error.code });
-    return NextResponse.json({ error: 'Could not update release.' }, { status: 400 });
-  }
-  if (!data) return NextResponse.json({ error: 'Release not found.' }, { status: 404 });
-
-  const audit = buildAuditEvent({
+  const transition = await applyReleaseTransition(db, {
     releaseId: body.id,
     actorId: user.id,
-    from: current.status,
-    to: body.status,
+    fromStatus: current.status,
+    toStatus: target,
     note: artistVisibleAuditNote(reason),
+    patch,
   });
-  if (audit) {
-    const { error: eventError } = await db.from('release_events').insert(audit);
-    if (eventError) console.warn('HER9AL RELEASE AUDIT EVENT SKIPPED', { code: eventError.code });
-  }
+  if (!transition.ok) return NextResponse.json({ error: transition.message }, { status: transition.status });
 
   return NextResponse.json({ ok: true });
 }

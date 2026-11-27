@@ -24,10 +24,10 @@ test('release date validation is strict and at least seven UTC days ahead', () =
 test('workflow statuses distinguish drafts, changes requested and rejection', () => {
   assert.equal(STATUS_LABEL.draft, 'Draft');
   assert.equal(STATUS_LABEL.changes_requested, 'Changes requested');
-  assert.equal(STATUS_LABEL.rejected, 'Rejected');
+  assert.equal(STATUS_LABEL.rejected, 'Rejected (HER9AL)');
   assert.equal(STATUS_LABEL.delivered, 'Delivery package prepared');
   assert.ok(STATUSES.includes('draft'));
-  assert.deepEqual(EDITABLE_STATUSES, ['draft', 'changes_requested', 'rejected']);
+  assert.deepEqual(EDITABLE_STATUSES, ['draft', 'changes_requested']);
   assert.ok(ADMIN_REVIEW_STATUSES.includes('changes_requested'));
   assert.ok(DELIVERY_STATUSES.includes('live'));
   assert.equal((ADMIN_REVIEW_STATUSES as readonly string[]).includes('draft'), false);
@@ -42,9 +42,11 @@ test('review permissions and audit payloads follow the workflow', () => {
   assert.equal(canAdminDeliver('approved'), true);
   assert.equal(canAdminDeliver('delivered'), true);
   assert.equal(canAdminDeliver('in_review'), false);
-  assert.deepEqual(allowedAdminStatuses('submitted'), ['in_review', 'changes_requested', 'approved', 'rejected']);
+  assert.deepEqual(allowedAdminStatuses('submitted'), ['in_review']);
+  assert.deepEqual(allowedAdminStatuses('in_review'), ['changes_requested', 'rejected', 'approved']);
   assert.deepEqual(allowedAdminStatuses('approved'), ['delivered']);
-  assert.deepEqual(allowedAdminStatuses('draft'), []);
+  assert.deepEqual(allowedAdminStatuses('draft'), ['submitted']);
+  assert.deepEqual(allowedAdminStatuses('rejected'), []);
   assert.equal(isDeliveryStatus('delivered'), true);
   assert.equal(isDeliveryStatus('in_review'), false);
   assert.deepEqual(buildAuditEvent({ releaseId: 'r1', actorId: 'u1', from: 'submitted', to: 'approved', note: 'ok' }), {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { currentUser } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
@@ -8,7 +9,8 @@ import {
 } from '@/lib/distribution';
 import { rateLimit, rateLimitDeniedResponse, rejectCrossSite, isUuid } from '@/lib/api-security';
 import { verifyOwnedStorageObject, verifyReleaseArtwork } from '@/lib/storage-object';
-import { buildAuditEvent, canArtistEdit } from '@/lib/release-workflow';
+import { canArtistEdit } from '@/lib/release-workflow';
+import { applyReleaseTransition, createReleaseWithAudit } from '@/lib/release-transition';
 
 export const runtime = 'nodejs';
 
@@ -16,12 +18,6 @@ const FIELDS = 'id,title,release_type,primary_artist,cover_url,cover_path,releas
 const LEGACY_FIELDS = FIELDS.replace(',reject_reason', '');
 
 type Validation = { error: string } | { payload: Record<string, unknown> };
-
-async function writeEvent(db: ReturnType<typeof adminDb>, event: ReturnType<typeof buildAuditEvent>) {
-  if (!event) return;
-  const { error } = await db.from('release_events').insert(event);
-  if (error) console.warn('HER9AL RELEASE AUDIT EVENT SKIPPED', { code: error.code });
-}
 
 async function fetchReleases(db: ReturnType<typeof adminDb>, userId: string, id?: string) {
   let query: any = db.from('releases').select(FIELDS).eq('user_id', userId);
@@ -112,13 +108,6 @@ async function validateSubmission(db: ReturnType<typeof adminDb>, body: any, use
   return { payload };
 }
 
-function schemaError(error: any) {
-  if (error?.code === '23514') {
-    return NextResponse.json({ error: 'This workflow step needs the v12 schema on this project. Ask the administrator to apply the prepared migration.' }, { status: 503 });
-  }
-  return NextResponse.json({ error: 'Could not save release.' }, { status: 400 });
-}
-
 export async function GET(req: NextRequest) {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
@@ -168,22 +157,20 @@ export async function POST(req: NextRequest) {
 
   const status = draft ? 'draft' : 'submitted';
   const row = {
+    id: randomUUID(),
     user_id: user.id,
     primary_artist: artist.artist_name,
     ...validation.payload,
     status,
     updated_at: new Date().toISOString(),
   };
-  const { data, error } = await db.from('releases').insert(row).select('id,status').single();
-  if (error) {
-    console.error('HER9AL RELEASE SUBMISSION ERROR', { code: error.code });
-    return schemaError(error);
-  }
-  await writeEvent(db, buildAuditEvent({
-    releaseId: data.id, actorId: user.id, from: null, to: status,
+  const created = await createReleaseWithAudit(db, {
+    release: row,
+    actorId: user.id,
     note: draft ? 'Draft saved.' : 'Submitted for review.',
-  }));
-  return NextResponse.json({ id: data.id, status: data.status }, { status: 201 });
+  });
+  if (!created.ok) return NextResponse.json({ error: created.message }, { status: created.status });
+  return NextResponse.json({ id: created.id, status: created.status }, { status: 201 });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -208,19 +195,18 @@ export async function PATCH(req: NextRequest) {
   if ('error' in validation) return NextResponse.json({ error: validation.error }, { status: 400 });
 
   const status = submit ? 'submitted' : 'draft';
-  const { data, error } = await db.from('releases').update({
-    ...validation.payload,
-    status,
-    updated_at: new Date().toISOString(),
-  }).eq('id', body.id).eq('user_id', user.id).select('id,status').maybeSingle();
-  if (error) {
-    console.error('HER9AL RELEASE EDIT ERROR', { code: error.code });
-    return schemaError(error);
-  }
-  if (!data) return NextResponse.json({ error: 'Release not found.' }, { status: 404 });
-  await writeEvent(db, buildAuditEvent({
-    releaseId: body.id, actorId: user.id, from: existing.status, to: status,
+  const transition = await applyReleaseTransition(db, {
+    releaseId: body.id,
+    actorId: user.id,
+    fromStatus: existing.status,
+    toStatus: status,
     note: submit ? 'Resubmitted after review.' : 'Draft updated.',
-  }));
-  return NextResponse.json({ id: data.id, status: data.status });
+    patch: {
+      ...validation.payload,
+      status,
+      updated_at: new Date().toISOString(),
+    },
+  });
+  if (!transition.ok) return NextResponse.json({ error: transition.message }, { status: transition.status });
+  return NextResponse.json({ id: transition.id, status: transition.status });
 }

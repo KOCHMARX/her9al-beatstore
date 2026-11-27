@@ -8,15 +8,16 @@ export const LANGUAGES = ['English','Arabic','French','Spanish','Portuguese','Ge
 export const STATUS_LABEL: Record<string, string> = {
   draft: 'Draft',
   submitted: 'Submitted',
-  in_review: 'In review',
+  in_review: 'Under review',
   changes_requested: 'Changes requested',
-  approved: 'Approved',
+  approved: 'Approved internally',
   delivered: 'Delivery package prepared',
   live: 'Live (confirmed)',
-  rejected: 'Rejected',
+  rejected: 'Rejected (HER9AL)',
 };
 export const STATUSES = Object.keys(STATUS_LABEL);
-export const EDITABLE_STATUSES = ['draft', 'changes_requested', 'rejected'] as const;
+// A rejected release is terminal; retry starts a new release at Draft.
+export const EDITABLE_STATUSES = ['draft', 'changes_requested'] as const;
 export const ADMIN_REVIEW_STATUSES = ['in_review', 'changes_requested', 'approved', 'rejected'] as const;
 export const DELIVERY_STATUSES = ['delivered', 'live'] as const;
 

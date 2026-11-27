@@ -55,3 +55,20 @@ test('flag template documents default-off server-only configuration', () => {
   assert.match(example, /leave unset for default-off/i);
   assert.equal(example.includes('NEXT_PUBLIC_DISTRIBUTION'), false);
 });
+
+test('local setup documents the exact .env.local file, port check and restart rule', () => {
+  const readme = read('README.md');
+  const setup = read('DISTRIBUTION_SETUP.txt');
+  const smoke = read('tests/integration-smoke.mjs');
+
+  for (const source of [readme, setup]) {
+    assert.ok(source.includes('DISTRIBUTION_ENABLED=true'));
+    assert.match(source, /RESTART REQUIRED/i);
+    assert.equal(source.includes('NEXT_PUBLIC_DISTRIBUTION=true'), false);
+  }
+  assert.match(setup, /netstat -ano \| findstr :3000/);
+  assert.match(setup, /Create \.env\.local in the\s+active project directory/);
+  assert.ok(readme.includes('cd C:\\Users\\user\\Downloads\\HER9AL-GITHUB'));
+  assert.ok(smoke.includes('useEnvFile'));
+  assert.ok(smoke.includes('.env.local should make /distribution accessible'));
+});

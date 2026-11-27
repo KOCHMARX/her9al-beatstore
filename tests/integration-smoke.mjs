@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 function availablePort() {
@@ -45,27 +47,29 @@ async function stop(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
-async function startServer(distributionEnabled) {
+async function startServer(distributionEnabled, { useEnvFile = false } = {}) {
   const port = await availablePort();
   const origin = `http://127.0.0.1:${port}`;
   const output = [];
   const nextBin = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
+  const env = {
+    ...process.env,
+    APP_URL: origin,
+    AUTH_SECRET: 'integration-test-secret-that-is-longer-than-thirty-two-bytes',
+    GOOGLE_CLIENT_ID: 'dummy-google-client',
+    GOOGLE_CLIENT_SECRET: 'dummy-google-secret',
+    DISCORD_CLIENT_ID: 'dummy-discord-client',
+    DISCORD_CLIENT_SECRET: 'dummy-discord-secret',
+    STRIPE_WEBHOOK_SECRET: 'whsec_integration_test_only',
+    SUPABASE_URL: '',
+    NEXT_PUBLIC_SUPABASE_URL: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+  };
+  if (useEnvFile) delete env.DISTRIBUTION_ENABLED;
+  else env.DISTRIBUTION_ENABLED = distributionEnabled;
   const child = spawn(process.execPath, [nextBin, 'start', '-p', String(port)], {
     cwd: process.cwd(),
-    env: {
-      ...process.env,
-      APP_URL: origin,
-      AUTH_SECRET: 'integration-test-secret-that-is-longer-than-thirty-two-bytes',
-      GOOGLE_CLIENT_ID: 'dummy-google-client',
-      GOOGLE_CLIENT_SECRET: 'dummy-google-secret',
-      DISCORD_CLIENT_ID: 'dummy-discord-client',
-      DISCORD_CLIENT_SECRET: 'dummy-discord-secret',
-      STRIPE_WEBHOOK_SECRET: 'whsec_integration_test_only',
-      SUPABASE_URL: '',
-      NEXT_PUBLIC_SUPABASE_URL: '',
-      SUPABASE_SERVICE_ROLE_KEY: '',
-      DISTRIBUTION_ENABLED: distributionEnabled,
-    },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stderr.on('data', chunk => output.push(chunk.toString()));
@@ -200,7 +204,46 @@ try {
   assert.equal(headers.headers.get('x-frame-options'), 'DENY');
   assert.equal(headers.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
 
-  console.log(`Integration smoke passed: default-off 404 gate, enabled 10 pages, protected APIs, OAuth state, CSRF, webhook, and headers.`);
 } finally {
   await stop(enabled.child);
 }
+
+// Regression for the reported localhost failure: the flag must work from a
+// real .env.local in the project root, not only from a process environment
+// variable. The file is temporarily installed and always restored.
+const envPath = path.join(process.cwd(), '.env.local');
+const backupPath = path.join(os.tmpdir(), `her9al-env-local-${process.pid}.bak`);
+const hadEnvFile = fs.existsSync(envPath);
+if (hadEnvFile) fs.copyFileSync(envPath, backupPath);
+let fromEnvFile;
+try {
+  fs.writeFileSync(envPath, 'DISTRIBUTION_ENABLED=true\n');
+  fromEnvFile = await startServer('', { useEnvFile: true });
+  const config = await fetch(`${fromEnvFile.origin}/api/public-config`);
+  assert.deepEqual(await config.json(), { distributionEnabled: true });
+  const landing = await fetch(`${fromEnvFile.origin}/distribution`);
+  assert.equal(landing.status, 200, '.env.local should make /distribution accessible');
+  assert.match(await landing.text(), /GET YOUR RELEASE/);
+  const studio = await fetch(`${fromEnvFile.origin}/distribution/studio`);
+  assert.equal(studio.status, 200, '.env.local should make /distribution/studio accessible');
+  const studioApi = await fetch(`${fromEnvFile.origin}/api/distribution/releases`, { redirect: 'manual' });
+  assert.ok(studioApi.status === 401 || studioApi.status === 403, 'studio API must still require artist identity');
+  const adminApi = await fetch(`${fromEnvFile.origin}/api/admin/releases`, { redirect: 'manual' });
+  assert.ok(adminApi.status === 401 || adminApi.status === 403, 'staff API must still require authorization');
+  const invalid = await fetch(`${fromEnvFile.origin}/distribution/does-not-exist`, { redirect: 'manual' });
+  assert.equal(invalid.status, 404, 'invalid Distribution routes must stay 404');
+  for (const beatstorePage of ['/', '/beats', '/library', '/profile']) {
+    const response = await fetch(`${fromEnvFile.origin}${beatstorePage}`, { redirect: 'manual' });
+    assert.equal(response.status, 200, `${beatstorePage} must keep working with Distribution enabled from .env.local`);
+  }
+} finally {
+  if (fromEnvFile) await stop(fromEnvFile.child);
+  if (hadEnvFile) {
+    fs.copyFileSync(backupPath, envPath);
+    fs.unlinkSync(backupPath);
+  } else if (fs.existsSync(envPath)) {
+    fs.unlinkSync(envPath);
+  }
+}
+
+console.log(`Integration smoke passed: default-off 404 gate, env.local enabled pages, protected APIs, OAuth state, CSRF, webhook, and headers.`);

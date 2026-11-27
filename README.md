@@ -58,7 +58,26 @@ npm run test:smoke
 npm run dev
 ```
 
-`npm run dev` starts `http://localhost:3000`. Point `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` at an authorized isolated project; never run any `supabase/*.sql` draft against Production. The smoke test starts its own local Next server with dummy credentials, verifies the default-off 404 gate and the explicitly enabled flag, and stops it automatically.
+`npm run dev` starts `http://localhost:3000`. Point `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` at an authorized isolated project; never run any `supabase/*.sql` draft against Production. The smoke test starts its own local Next server with dummy credentials, verifies the default-off 404 gate, a real `.env.local`, protected APIs and Beatstore routes, and stops them automatically.
+
+### Local Distribution (`/distribution`)
+
+Run the server from the project directory that contains `package.json`, `middleware.ts` and `app/distribution/page.tsx`. If port 3000 is already owned by an older copy, stop it or use another port.
+
+```powershell
+cd C:\Users\user\Downloads\HER9AL-GITHUB
+npm ci
+
+# Create .env.local in this exact directory with this exact line:
+#   DISTRIBUTION_ENABLED=true
+notepad .env.local
+
+npm run dev -- -p 3000
+```
+
+Then open `http://localhost:3000/distribution` and verify `http://localhost:3000/api/public-config` returns `{"distributionEnabled":true}`. `.env.local` is gitignored and is never included in the ZIP.
+
+**RESTART REQUIRED:** Next reads `.env.local` when the server starts. If you create or edit it while `next dev` is running, `/api/public-config` may show the new value while middleware still returns 404. Stop the server with `Ctrl+C` and run `npm run dev -- -p 3000` again. To keep Beatstore-only behavior, delete the line or set it back to empty and restart. Never set `NEXT_PUBLIC_DISTRIBUTION` or change a remote deployment setting.
 
 ## Google redirect
 `https://her9al-beatstore.vercel.app/api/auth/google/callback`

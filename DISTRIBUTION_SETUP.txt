@@ -4,6 +4,27 @@ HER9AL DISTRIBUTION ROOM — SAFE SETUP
    DISTRIBUTION_ENABLED=true exactly to expose pages, APIs, navigation and
    the homepage promotion. Unset or any other value returns 404 for every
    Distribution surface. Never set NEXT_PUBLIC_DISTRIBUTION.
+
+LOCALHOST (IMPORTANT)
+  Run Next from the project directory that contains package.json and
+  middleware.ts. An older extracted copy on port 3000 will read its own
+  files and .env.local, not the one you edited elsewhere. Check with:
+    netstat -ano | findstr :3000
+  Stop the stale process or use a different port. Create .env.local in the
+  active project directory with exactly:
+    DISTRIBUTION_ENABLED=true
+  Then start/restart the server:
+    npm run dev -- -p 3000
+  Verify:
+    http://localhost:3000/api/public-config -> {"distributionEnabled":true}
+    http://localhost:3000/distribution      -> HER9AL Distribution landing
+    http://localhost:3000/distribution/studio -> artist workspace
+  RESTART REQUIRED: editing .env.local while next dev is running can update
+  /api/public-config but leave the middleware bundle with the old flag. Stop
+  with Ctrl+C and start again. Delete the line (or leave it empty) and restart
+  to return to the default Beatstore-only 404 behavior. .env.local is local
+  only, gitignored, and is never included in HER9AL-FINAL.zip.
+
 1) Do not reset Supabase and do not rerun the base schema over production.
 2) Back up production and test the additive migrations in an isolated Preview/Staging project first.
 3) Review, then apply supabase/v10_distribution.sql.

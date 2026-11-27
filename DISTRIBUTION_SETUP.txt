@@ -1,25 +1,47 @@
 HER9AL DISTRIBUTION ROOM — SAFE SETUP
 =====================================
+0) Distribution is OFF by default. Set the server-only variable
+   DISTRIBUTION_ENABLED=true exactly to expose pages, APIs, navigation and
+   the homepage promotion. Unset or any other value returns 404 for every
+   Distribution surface. Never set NEXT_PUBLIC_DISTRIBUTION.
 1) Do not reset Supabase and do not rerun the base schema over production.
-2) Back up production and test the additive migrations in staging first.
+2) Back up production and test the additive migrations in an isolated Preview/Staging project first.
 3) Review, then apply supabase/v10_distribution.sql.
 4) Review, then apply supabase/v11_security_hardening.sql for distributed API rate limiting.
 5) Configure every required environment variable explicitly for the Vercel Preview context.
 6) Pages: /distribution (public), /distribution/studio (artists), /admin/distribution (staff).
+7) New G1.1-G1.6 drafts v13_* through v18_g16_royalty_ledger.sql are NOT APPLIED.
+   No migration was applied or verified on a live database during final packaging.
+   The applied state of pre-existing v10-v12 files in any live environment is
+   unknown (O-04); confirm it before applying anything.
 
-DELIVERY
---------
+DELIVERY (G1.5 — INERT MECHANICS)
+--------------------------------
 Stores do not accept arbitrary website uploads. The current admin workflow is manual:
-- review rights and metadata;
+- review rights evidence in the staff queue (Verify / Request more info / Reject);
 - download the private audio from the admin queue;
 - copy the delivery package;
 - submit through a real licensed distributor account;
-- only then confirm Delivery package prepared/Live (confirmed) and add store links.
+- only then record Delivery package prepared / Live with verified store links.
 
-lib/distributor.ts is a placeholder package builder, not an automatic provider integration.
-Do not configure or advertise automatic delivery until a contracted provider adapter is implemented and tested.
+lib/distribution-delivery.ts encodes the exact delivery machine from
+docs/her9al-g0/07-ux.md §9.2. A manual attempt stays at "Awaiting provider",
+records a package hash and never claims provider contact, delivery or live status.
+lib/distributor.ts is still a placeholder package builder, not an automatic
+provider integration. O-17/O-18 (contract, sandbox, written eligibility) remain
+BLOCKED. Do not configure or advertise automatic delivery until a contracted
+provider adapter is implemented and tested.
+
+ROYALTIES (G1.6 — INERT MECHANICS)
+----------------------------------
+lib/royalty-ledger.ts uses signed bigint minor units only for HYPOTHETICAL test
+fixtures. No rate, fee, threshold, FX rate, tax treatment, filing position or
+payout rail is asserted. supabase/v18_g16_royalty_ledger.sql is an additive,
+NOT APPLIED structure draft with no payout execution. Real results remain
+BLOCKED by O-12/O-14/O-17/O-20/O-21.
 
 BEFORE PUBLIC LAUNCH
 --------------------
 Add reviewed Terms, privacy/retention policy, takedown/DMCA contact, royalty/split policy,
 content rules, support process, and distributor-specific artist agreements.
+Legal acceptance of rights and tax wording requires counsel/accountant sign-off.

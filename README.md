@@ -41,6 +41,25 @@ Optional live card payments:
 
 If payment variables are missing, the rest of the website still works; checkout shows that payments are not configured instead of pretending a payment succeeded.
 
+Optional Distribution preview (default off):
+- `DISTRIBUTION_ENABLED=true` — exact server-only value; unset or any other value returns 404 for Distribution pages/APIs and hides all promotion.
+- Never use a `NEXT_PUBLIC_DISTRIBUTION` flag. Browser code reads the resolved boolean from `/api/public-config` (`no-store`).
+- Distribution remains manual-delivery only: no provider is contacted and no DSP/store placement is claimed. New G1.1–G1.6 drafts (`supabase/v13_*`–`v18_*`) were NOT APPLIED; the applied state of the pre-existing `v10`–`v12` files in any live environment is unknown (`O-04`) and must be confirmed before any migration work.
+
+## Local startup and verification
+
+```powershell
+npm ci
+npm test
+npx tsc --noEmit
+npx eslint .
+npm run build
+npm run test:smoke
+npm run dev
+```
+
+`npm run dev` starts `http://localhost:3000`. Point `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` at an authorized isolated project; never run any `supabase/*.sql` draft against Production. The smoke test starts its own local Next server with dummy credentials, verifies the default-off 404 gate and the explicitly enabled flag, and stops it automatically.
+
 ## Google redirect
 `https://her9al-beatstore.vercel.app/api/auth/google/callback`
 

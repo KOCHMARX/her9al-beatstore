@@ -45,46 +45,101 @@ async function stop(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
-const port = await availablePort();
-const origin = `http://127.0.0.1:${port}`;
-const output = [];
-const nextBin = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
-const child = spawn(process.execPath, [nextBin, 'start', '-p', String(port)], {
-  cwd: process.cwd(),
-  env: {
-    ...process.env,
-    APP_URL: origin,
-    AUTH_SECRET: 'integration-test-secret-that-is-longer-than-thirty-two-bytes',
-    GOOGLE_CLIENT_ID: 'dummy-google-client',
-    GOOGLE_CLIENT_SECRET: 'dummy-google-secret',
-    DISCORD_CLIENT_ID: 'dummy-discord-client',
-    DISCORD_CLIENT_SECRET: 'dummy-discord-secret',
-    STRIPE_WEBHOOK_SECRET: 'whsec_integration_test_only',
-    SUPABASE_URL: '',
-    NEXT_PUBLIC_SUPABASE_URL: '',
-    SUPABASE_SERVICE_ROLE_KEY: '',
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-child.stderr.on('data', chunk => output.push(chunk.toString()));
-
-try {
+async function startServer(distributionEnabled) {
+  const port = await availablePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const output = [];
+  const nextBin = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
+  const child = spawn(process.execPath, [nextBin, 'start', '-p', String(port)], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      APP_URL: origin,
+      AUTH_SECRET: 'integration-test-secret-that-is-longer-than-thirty-two-bytes',
+      GOOGLE_CLIENT_ID: 'dummy-google-client',
+      GOOGLE_CLIENT_SECRET: 'dummy-google-secret',
+      DISCORD_CLIENT_ID: 'dummy-discord-client',
+      DISCORD_CLIENT_SECRET: 'dummy-discord-secret',
+      STRIPE_WEBHOOK_SECRET: 'whsec_integration_test_only',
+      SUPABASE_URL: '',
+      NEXT_PUBLIC_SUPABASE_URL: '',
+      SUPABASE_SERVICE_ROLE_KEY: '',
+      DISTRIBUTION_ENABLED: distributionEnabled,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', chunk => output.push(chunk.toString()));
   await waitUntilReady(child, output);
+  return { child, origin };
+}
 
-  const pages = ['/', '/beats', '/distribution', '/distribution/studio', '/admin', '/admin/distribution', '/login', '/signup', '/library', '/profile'];
+const disabled = await startServer('');
+try {
+  const pages = ['/', '/beats', '/admin', '/login', '/signup', '/library', '/profile'];
   for (const page of pages) {
-    const response = await fetch(`${origin}${page}`, { redirect: 'manual' });
-    assert.equal(response.status, 200, `${page} should render`);
+    const response = await fetch(`${disabled.origin}${page}`, { redirect: 'manual' });
+    assert.equal(response.status, 200, `${page} should render with Distribution disabled`);
   }
 
-  const protectedGets = ['/api/profile', '/api/library', '/api/admin/beats', '/api/admin/releases', '/api/distribution/artist', '/api/distribution/releases'];
+  const gatedPages = ['/distribution', '/distribution/studio', '/admin/distribution'];
+  for (const page of gatedPages) {
+    const response = await fetch(`${disabled.origin}${page}`, { redirect: 'manual' });
+    assert.equal(response.status, 404, `${page} must fail closed when Distribution is disabled`);
+  }
+
+  const gatedApis = [
+    '/api/distribution/artist', '/api/distribution/releases',
+    '/api/admin/distribution/rights', '/api/admin/releases',
+  ];
+  for (const route of gatedApis) {
+    const response = await fetch(`${disabled.origin}${route}`, { redirect: 'manual' });
+    assert.equal(response.status, 404, `${route} must fail closed when Distribution is disabled`);
+  }
+  const gatedPost = await fetch(`${disabled.origin}/api/distribution/upload`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}',
+  });
+  assert.equal(gatedPost.status, 404, 'distribution upload must fail closed when disabled');
+
+  const config = await fetch(`${disabled.origin}/api/public-config`);
+  assert.equal(config.status, 200);
+  assert.match(config.headers.get('cache-control') || '', /no-store/i);
+  assert.deepEqual(await config.json(), { distributionEnabled: false });
+
+  const home = await (await fetch(`${disabled.origin}/`)).text();
+  assert.equal(home.includes('Open Distribution Room'), false, 'homepage must not advertise a disabled feature');
+  assert.equal(home.includes('>Distribution</a>'), false, 'navigation must not advertise a disabled feature');
+
+  const headers = await fetch(`${disabled.origin}/`);
+  assert.equal(headers.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(headers.headers.get('x-frame-options'), 'DENY');
+  assert.equal(headers.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+} finally {
+  await stop(disabled.child);
+}
+
+const enabled = await startServer('true');
+try {
+  const pages = ['/', '/beats', '/distribution', '/distribution/studio', '/admin', '/admin/distribution', '/login', '/signup', '/library', '/profile'];
+  for (const page of pages) {
+    const response = await fetch(`${enabled.origin}${page}`, { redirect: 'manual' });
+    assert.equal(response.status, 200, `${page} should render when Distribution is enabled`);
+  }
+
+  const config = await fetch(`${enabled.origin}/api/public-config`);
+  assert.deepEqual(await config.json(), { distributionEnabled: true });
+
+  const home = await (await fetch(`${enabled.origin}/`)).text();
+  assert.match(home, /Open Distribution Room/, 'homepage promo should return when enabled');
+
+  const protectedGets = ['/api/profile', '/api/library', '/api/admin/beats', '/api/distribution/artist', '/api/distribution/releases', '/api/admin/releases'];
   for (const route of protectedGets) {
-    const response = await fetch(`${origin}${route}`, { redirect: 'manual' });
+    const response = await fetch(`${enabled.origin}${route}`, { redirect: 'manual' });
     assert.ok(response.status === 401 || response.status === 403, `${route} should require authentication (got ${response.status})`);
   }
 
-  for (const route of ['/api/checkout', '/api/distribution/upload', '/api/library/claim-free', '/api/admin/licenses']) {
-    const response = await fetch(`${origin}${route}`, {
+  const protectedPosts = ['/api/checkout', '/api/distribution/upload', '/api/library/claim-free', '/api/admin/licenses', '/api/admin/distribution/rights'];
+  for (const route of protectedPosts) {
+    const response = await fetch(`${enabled.origin}${route}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
       body: '{}',
@@ -93,16 +148,16 @@ try {
     assert.equal(response.status, 401, `${route} should require authentication`);
   }
 
-  const session = await fetch(`${origin}/api/auth/session`);
+  const session = await fetch(`${enabled.origin}/api/auth/session`);
   assert.equal(session.status, 200);
   assert.deepEqual(await session.json(), { user: null });
 
   for (const provider of ['google', 'discord']) {
-    const response = await fetch(`${origin}/api/auth/${provider}`, { redirect: 'manual' });
+    const response = await fetch(`${enabled.origin}/api/auth/${provider}`, { redirect: 'manual' });
     assert.equal(response.status, 307, `${provider} should initiate OAuth`);
     const location = new URL(response.headers.get('location'));
     assert.equal(location.hostname, provider === 'google' ? 'accounts.google.com' : 'discord.com');
-    assert.equal(location.searchParams.get('redirect_uri'), `${origin}/api/auth/${provider}/callback`);
+    assert.equal(location.searchParams.get('redirect_uri'), `${enabled.origin}/api/auth/${provider}/callback`);
     assert.ok(location.searchParams.get('state'));
     const cookie = response.headers.get('set-cookie') || '';
     assert.match(cookie, new RegExp(`her9al_${provider}_state=`));
@@ -110,34 +165,34 @@ try {
     assert.match(cookie, /HttpOnly/i);
     assert.match(cookie, /SameSite=lax/i);
 
-    const invalid = await fetch(`${origin}/api/auth/${provider}/callback?code=bad&state=bad`, { redirect: 'manual' });
+    const invalid = await fetch(`${enabled.origin}/api/auth/${provider}/callback?code=bad&state=bad`, { redirect: 'manual' });
     assert.equal(invalid.status, 307, `${provider} should reject an invalid state`);
-    const invalidLocation = new URL(invalid.headers.get('location'), origin);
+    const invalidLocation = new URL(invalid.headers.get('location'), enabled.origin);
     assert.equal(invalidLocation.pathname, '/login');
     assert.equal(invalidLocation.searchParams.get('error'), `${provider}_state`);
     assert.match(invalid.headers.get('set-cookie') || '', /(?:Max-Age=0|Expires=Thu, 01 Jan 1970)/i);
   }
 
-  const crossSite = await fetch(`${origin}/api/auth/email/login`, {
+  const crossSite = await fetch(`${enabled.origin}/api/auth/email/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: 'https://attacker.invalid' },
     body: JSON.stringify({ email: 'artist@example.com', password: 'not-a-real-password' }),
   });
   assert.equal(crossSite.status, 403);
 
-  const badWebhook = await fetch(`${origin}/api/stripe/webhook`, {
+  const badWebhook = await fetch(`${enabled.origin}/api/stripe/webhook`, {
     method: 'POST',
     headers: { 'stripe-signature': 't=1,v1=invalid' },
     body: '{}',
   });
   assert.equal(badWebhook.status, 400);
 
-  const headers = await fetch(`${origin}/distribution`);
+  const headers = await fetch(`${enabled.origin}/distribution`);
   assert.equal(headers.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(headers.headers.get('x-frame-options'), 'DENY');
   assert.equal(headers.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
 
-  console.log(`Integration smoke passed: ${pages.length} pages, protected APIs, OAuth state, CSRF, webhook, and headers.`);
+  console.log(`Integration smoke passed: default-off 404 gate, enabled 10 pages, protected APIs, OAuth state, CSRF, webhook, and headers.`);
 } finally {
-  await stop(child);
+  await stop(enabled.child);
 }

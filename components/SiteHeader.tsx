@@ -14,6 +14,7 @@ function HeaderAvatar({ src, alt }: { src?: string | null; alt: string }) {
 
 export default function SiteHeader() {
   const [user, setUser] = useState<Me>(null);
+  const [distributionEnabled, setDistributionEnabled] = useState(false);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -41,6 +42,13 @@ export default function SiteHeader() {
   }, [loadUser]);
 
   useEffect(() => {
+    fetch('/api/public-config', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : { distributionEnabled: false })
+      .then(x => setDistributionEnabled(x.distributionEnabled === true))
+      .catch(() => setDistributionEnabled(false));
+  }, []);
+
+  useEffect(() => {
     const h = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -54,7 +62,7 @@ export default function SiteHeader() {
       <div className="navlinks">
         <Link href="/beats">Beats</Link>
         <Link href="/#rappers">Rappers</Link>
-        <Link href="/distribution">Distribution</Link>
+        {distributionEnabled && <Link href="/distribution">Distribution</Link>}
         {user ? (
           <div className="profile-menu" ref={ref}>
             <button className="profile-trigger" onClick={() => setOpen(!open)}>
@@ -66,9 +74,9 @@ export default function SiteHeader() {
               <div className="profile-dropdown">
                 <Link href="/profile"><Settings size={15} /> Profile</Link>
                 <Link href="/library"><Library size={15} /> My beats</Link>
-                <Link href="/distribution/studio"><Disc3 size={15} /> My releases</Link>
+                {distributionEnabled && <Link href="/distribution/studio"><Disc3 size={15} /> My releases</Link>}
                 {['owner', 'admin', 'editor'].includes(user.role || '') && <Link href="/admin"><Shield size={15} /> Admin</Link>}
-                {['owner', 'admin', 'editor'].includes(user.role || '') && <Link href="/admin/distribution"><UploadCloud size={15} /> Distribution queue</Link>}
+                {distributionEnabled && ['owner', 'admin', 'editor'].includes(user.role || '') && <Link href="/admin/distribution"><UploadCloud size={15} /> Distribution queue</Link>}
                 <button type="button" onClick={logout}><LogOut size={15} /> Logout</button>
               </div>
             )}

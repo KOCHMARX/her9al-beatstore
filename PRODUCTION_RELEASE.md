@@ -9,6 +9,7 @@ This checklist prepares a Preview deployment only. Do not merge to `main` or dep
 3. Review and apply `supabase/v10_distribution.sql`; it only adds Distribution tables/columns, indexes, RLS enablement, and the `release-audio` / `release-art` buckets.
 4. Review and apply `supabase/v11_security_hardening.sql`; it adds only the API rate-limit table and function. Without it, the application safely falls back to per-instance memory limits, which are not sufficient as the long-term Vercel limit.
 5. Verify existing counts and sample records in `app_users`, `beats`, `licenses`, `orders`, and `order_items` before and after. Verify the existing `beat-covers`, `beat-previews`, `beat-masters`, and `profile-avatars` buckets remain unchanged.
+6. New G1.1–G1.6 drafts (`v13_*`–`v18_*`) were NOT APPLIED during final packaging; confirm their status before any Preview migration. No automatic provider delivery, royalty rate, or payout execution is enabled by this release.
 
 Never run destructive SQL, reset the database, or recreate existing buckets/data for this release.
 
@@ -60,6 +61,7 @@ Set variables separately for **Development**, **Preview**, and **Production**. D
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | For Discord login | For Discord login | For Discord login | Secret stays server only |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Optional | Optional | Optional | Both required for a complete payment flow; use test mode outside Production |
 | `STORE_CURRENCY` | Optional | Optional | Optional | Three-letter lowercase code; defaults to `usd` |
+| `DISTRIBUTION_ENABLED` | Optional | Optional | Optional | Server-only exact `true` enables Distribution; unset/any other value keeps Beatstore-only 404 gating. Never prefix with `NEXT_PUBLIC_`. |
 
 `DISTRIBUTOR_API_URL` and `DISTRIBUTOR_API_KEY` do not enable delivery: the adapter is intentionally unimplemented. Do not add them until a real provider contract and tested adapter exist.
 
@@ -77,7 +79,7 @@ Use a stable Preview alias because Google generally requires an exact authorized
 ## 5. Preview verification
 
 - Run `npm ci`, `npm audit`, and `npm run build`.
-- Deploy only `distribution-preview` to Vercel Preview.
+- Deploy only `feature/distribution-room` to Vercel Preview. Distribution stays hidden unless the server-only `DISTRIBUTION_ENABLED=true` is set for that Preview context; leave it unset for a Beatstore-only deployment.
 - Test `/`, `/beats`, a real beat detail page, preview playback, `/login`, `/signup`, `/profile`, `/library`, and checkout in Stripe test mode.
 - Complete both Google and Discord login and verify invalid/mismatched OAuth state is rejected.
 - Test customer, editor, admin, and protected-owner permissions.

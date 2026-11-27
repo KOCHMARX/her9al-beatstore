@@ -76,6 +76,8 @@ body{padding-bottom:104px}
 .auth-form input:focus{border-color:#ff1744}
 .auth-divider{display:flex;align-items:center;gap:12px;color:#686872;font-size:11px;margin:4px 0}.auth-divider:before,.auth-divider:after{content:"";height:1px;background:#25252c;flex:1}
 .auth-card small a{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.auth-note{font-size:13px;line-height:1.6;color:#9a9aa1;text-align:left;margin:10px 0 0}
+.auth-note code{color:#fff;background:#17171c;border:1px solid #2a2a31;border-radius:6px;padding:1px 5px;font-size:12px}
 .audio-waveform{height:64px;width:100%;display:flex;align-items:center;gap:2px;background:transparent;border:0;padding:0;cursor:pointer;overflow:hidden}
 .audio-waveform i{display:block;flex:1;min-width:1px;max-width:4px;border-radius:2px;background:#777781;opacity:.72;transition:background .12s,opacity .12s}
 .audio-waveform i.played{background:#ff1744;opacity:1}

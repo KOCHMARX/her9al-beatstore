@@ -1,0 +1,149 @@
+HER9AL LOCAL AUTHENTICATION SETUP
+=================================
+
+WHY THIS IS REQUIRED
+--------------------
+HER9AL does not use Supabase Auth for email/password accounts. It uses:
+
+- Supabase Postgres for app_users, dist_auth_tokens and dist_sessions.
+- Supabase Storage for the existing Beatstore files.
+- A server-only Supabase service-role client for auth database writes.
+- scrypt password hashes (never plaintext).
+- A signed, HttpOnly `her9al_session` cookie.
+- One-time email-verification tokens stored only as SHA-256 hashes.
+- Direct Google/Discord OAuth routes for social sign-in.
+
+Email registration and login cannot work until the local Supabase project and
+the server-only variables below are configured. Do not use a production project
+for local testing.
+
+1) CREATE OR CHOOSE AN ISOLATED SUPABASE PROJECT
+-----------------------------------------------
+Use a disposable local/staging Supabase project, not Production. In the Supabase
+SQL Editor, review and run these files in order:
+
+  1. supabase/schema.sql
+  2. supabase/v9_pro_upgrade.sql
+  3. supabase/v13_g11_security.sql
+
+These add the existing app_users password column, email_verified_at,
+dist_auth_tokens and dist_sessions. No migration is applied by this package.
+
+2) GET THE EXACT VALUES
+-----------------------
+Supabase Dashboard -> Project Settings -> API (or API Keys):
+
+  NEXT_PUBLIC_SUPABASE_URL
+    The Project URL, for example https://<project-ref>.supabase.co
+
+  NEXT_PUBLIC_SUPABASE_ANON_KEY
+    The anon/public/publishable key. Browser-safe, but never the service key.
+
+  SUPABASE_URL
+    The same Project URL as NEXT_PUBLIC_SUPABASE_URL. Used by the server.
+
+  SUPABASE_SERVICE_ROLE_KEY
+    The service_role / secret key. SERVER ONLY. Never put it in a
+    NEXT_PUBLIC_ variable, browser code, logs, screenshots, Git or a ZIP.
+
+  AUTH_SECRET
+    Generate a long random local value, for example:
+      node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+    Use a different value in each environment. Never commit it.
+
+  APP_URL
+    http://localhost:3000 for local OAuth redirects. This is optional for
+    email-only local use, but required for predictable OAuth callbacks.
+
+3) CREATE .env.local IN THE PROJECT ROOT
+----------------------------------------
+Create the file beside package.json, middleware.ts and app/. Do not create it in
+an older extracted copy. Example (replace every placeholder):
+
+  NEXT_PUBLIC_SUPABASE_URL=https://YOURPROJECT.supabase.co
+  NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_ANON_OR_PUBLISHABLE_KEY
+  SUPABASE_URL=https://YOURPROJECT.supabase.co
+  SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_OR_SECRET_KEY
+  AUTH_SECRET=YOUR_LONG_RANDOM_VALUE
+  APP_URL=http://localhost:3000
+  DISTRIBUTION_ENABLED=true
+
+.env.local is gitignored and is never included in HER9AL-FINAL.zip.
+
+4) RESTART NEXT
+---------------
+Next reads .env.local at startup. If you edit it while `next dev` is running,
+stop the server with Ctrl+C and start it again:
+
+  cd C:\Users\user\Downloads\HER9AL-GITHUB
+  npm run dev -- -p 3000
+
+5) VERIFY LOCAL AUTH
+--------------------
+Open:
+  http://localhost:3000/signup
+
+The page should show no missing-configuration warning. Create an account with a
+test email such as local-auth-test@example.invalid and a password of at least
+8 characters. In development, the one-time verification link is shown on the
+page because no email delivery provider is configured. Open it, then you should
+be signed in and redirected to /profile.
+
+Useful checks:
+  GET  http://localhost:3000/api/auth/providers
+  POST http://localhost:3000/api/auth/email/signup
+  POST http://localhost:3000/api/auth/email/verify
+  POST http://localhost:3000/api/auth/email/login
+  POST http://localhost:3000/api/auth/logout
+  GET  http://localhost:3000/api/auth/session
+
+The signup/login pages now show the exact missing variable names. API errors
+also include `code: "auth_not_configured"` and a `missing` array. Secret values
+are never returned.
+
+6) GOOGLE AND DISCORD OAUTH
+---------------------------
+Do not enable these buttons merely because credentials exist. First configure
+the provider and complete a real sign-in with a test account.
+
+Google:
+  Google Cloud Console -> APIs & Services -> Credentials -> OAuth client ID
+  Authorized redirect URI:
+    http://localhost:3000/api/auth/google/callback
+
+Discord:
+  Discord Developer Portal -> Applications -> OAuth2
+  Redirect URI:
+    http://localhost:3000/api/auth/discord/callback
+
+Then add only the provider you actually tested:
+
+  GOOGLE_CLIENT_ID=...
+  GOOGLE_CLIENT_SECRET=...
+  GOOGLE_OAUTH_VERIFIED=true
+
+  DISCORD_CLIENT_ID=...
+  DISCORD_CLIENT_SECRET=...
+  DISCORD_OAUTH_VERIFIED=true
+
+The provider button remains hidden until its credentials exist AND its
+`*_OAUTH_VERIFIED` value is exactly `true`. Direct OAuth start/callback routes
+also reject an unverified provider. This is deliberate: no fake OAuth success is
+possible.
+
+7) EMAIL DELIVERY LIMITATION
+----------------------------
+Email verification is implemented and the local development token is shown on
+the signup success screen. Production email delivery is NOT implemented in this
+repository: the production response intentionally omits the token. Before using
+email signup in production, connect an authorized transactional email provider
+and deliver the verification token server-side. Do not return the token to a
+production browser.
+
+8) BOUNDARIES
+-------------
+- Never use the service-role key in client code or a NEXT_PUBLIC_ variable.
+- Never point local testing at Production or real user accounts.
+- Never set GOOGLE_OAUTH_VERIFIED or DISCORD_OAUTH_VERIFIED without a real test.
+- Existing users, roles, artist records, authorization and Beatstore routes are
+  unchanged by this local setup.

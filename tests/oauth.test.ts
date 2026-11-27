@@ -23,6 +23,8 @@ const env = {
   DISCORD_CLIENT_ID: 'fake-discord-client-id',
   DISCORD_CLIENT_SECRET: 'fake-discord-client-secret',
   AUTH_SECRET: 'test-auth-secret',
+  GOOGLE_OAUTH_VERIFIED: 'true',
+  DISCORD_OAUTH_VERIFIED: 'true',
 };
 
 const safeInput = {
@@ -89,6 +91,19 @@ test('missing OAuth config lists variable names only and redirects to a friendly
   } finally {
     console.error = original;
   }
+});
+
+test('OAuth credentials are not marked available until a real provider test is recorded', () => {
+  const configuredOnly = { ...env, GOOGLE_OAUTH_VERIFIED: '', DISCORD_OAUTH_VERIFIED: '' };
+  const google = startOAuthFlow('google', safeInput, configuredOnly);
+  assert.equal(google.kind, 'config');
+  assert.equal(google.path, '/login?error=google_not_verified');
+  const discord = startOAuthFlow('discord', safeInput, configuredOnly);
+  assert.equal(discord.kind, 'config');
+  assert.equal(discord.path, '/login?error=discord_not_verified');
+
+  const verified = startOAuthFlow('google', safeInput, env);
+  assert.equal(verified.kind, 'redirect');
 });
 
 test('OAuth redirect_uri is derived from allowlisted Vercel hosts, never an unknown host', () => {

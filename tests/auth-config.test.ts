@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { emailAuthConfigurationError, missingEmailAuthEnv } from '../lib/auth-config.ts';
+import { verifySessionToken } from '../lib/auth-session.ts';
+import { loginEmailAccount, registerEmailAccount, verifyEmailAccount } from '../lib/email-auth.ts';
+import { oauthProviderStatus } from '../lib/oauth-flow.ts';
+import { verifyPassword } from '../lib/password.ts';
+import { fakeDb } from './fake-db.ts';
+
+process.env.AUTH_SECRET = 'test-auth-secret';
+
+const configuredEnv = {
+  SUPABASE_URL: 'https://example.supabase.co',
+  SUPABASE_SERVICE_ROLE_KEY: 'service-role-value-never-returned',
+  AUTH_SECRET: 'test-auth-secret',
+};
+
+test('missing email auth configuration reports variable names, never values', () => {
+  assert.deepEqual(missingEmailAuthEnv({}), [
+    'SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'AUTH_SECRET',
+  ]);
+
+  // NEXT_PUBLIC_SUPABASE_URL is an accepted alias for the server URL.
+  assert.deepEqual(
+    missingEmailAuthEnv({ NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co' }),
+    ['SUPABASE_SERVICE_ROLE_KEY', 'AUTH_SECRET'],
+  );
+
+  const problem = emailAuthConfigurationError({});
+  assert.ok(problem);
+  assert.equal(problem.code, 'auth_not_configured');
+  assert.deepEqual(problem.missing, [
+    'SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'AUTH_SECRET',
+  ]);
+  // The actionable message names what to add but must not contain a value.
+  assert.match(problem.message, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(problem.message, /\.env\.local/);
+  assert.match(problem.message, /restart/i);
+});
+
+test('configured email auth has no configuration problem', () => {
+  assert.deepEqual(missingEmailAuthEnv(configuredEnv), []);
+  assert.equal(emailAuthConfigurationError(configuredEnv), null);
+});
+
+test('OAuth providers stay unavailable until credentials exist and a real test is recorded', () => {
+  const credentialsOnly = {
+    GOOGLE_CLIENT_ID: 'google-id',
+    GOOGLE_CLIENT_SECRET: 'google-secret',
+    AUTH_SECRET: 'test-auth-secret',
+  };
+
+  const configured = oauthProviderStatus('google', credentialsOnly);
+  assert.equal(configured.configured, true);
+  assert.equal(configured.tested, false);
+  assert.equal(configured.available, false);
+  assert.deepEqual(configured.missing, []);
+
+  const verified = oauthProviderStatus('google', { ...credentialsOnly, GOOGLE_OAUTH_VERIFIED: 'true' });
+  assert.equal(verified.available, true);
+
+  // Only the exact true flag counts; any other value keeps the button hidden.
+  assert.equal(oauthProviderStatus('google', { ...credentialsOnly, GOOGLE_OAUTH_VERIFIED: 'yes' }).available, false);
+  assert.equal(oauthProviderStatus('google', { ...credentialsOnly, GOOGLE_OAUTH_VERIFIED: 'TRUE' }).available, false);
+  assert.equal(oauthProviderStatus('google', { ...credentialsOnly, GOOGLE_OAUTH_VERIFIED: '' }).available, false);
+
+  const unconfigured = oauthProviderStatus('discord', {});
+  assert.equal(unconfigured.configured, false);
+  assert.equal(unconfigured.available, false);
+  assert.deepEqual(unconfigured.missing, ['DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET', 'AUTH_SECRET']);
+});
+
+function authDb() {
+  return fakeDb(
+    { app_users: [], dist_auth_tokens: [], dist_sessions: [] },
+    { unique: { app_users: ['provider', 'provider_user_id'] } },
+  );
+}
+
+test('email signup stores a scrypt hash, never the plaintext password', async () => {
+  const db = authDb();
+  const result = await registerEmailAccount(db, {
+    email: 'local-auth-test@example.invalid',
+    password: 'correct horse battery',
+    displayName: 'Local Test',
+  });
+
+  assert.equal(result.kind, 'created');
+  if (result.kind !== 'created') return;
+  assert.equal(result.user.role, 'customer');
+  assert.ok(result.verificationToken.length > 20);
+
+  const row = db.tables.app_users[0];
+  assert.equal(row.provider, 'email');
+  assert.equal(row.email, 'local-auth-test@example.invalid');
+  assert.match(String(row.password_hash), /^scrypt\$[a-f0-9]+\$[a-f0-9]+$/);
+  assert.ok(!String(row.password_hash).includes('correct horse battery'));
+  assert.equal(verifyPassword('correct horse battery', row.password_hash), true);
+  assert.equal(verifyPassword('wrong password', row.password_hash), false);
+
+  // Only a hash of the one-time token is stored.
+  const tokenRow = db.tables.dist_auth_tokens[0];
+  assert.equal(tokenRow.purpose, 'email_verify');
+  assert.notEqual(tokenRow.token_hash, result.verificationToken);
+});
+
+test('duplicate email signup is refused without creating a second account', async () => {
+  const db = authDb();
+  await registerEmailAccount(db, { email: 'dupe@example.invalid', password: 'password-123' });
+  const second = await registerEmailAccount(db, { email: 'dupe@example.invalid', password: 'password-456' });
+  assert.equal(second.kind, 'exists');
+  assert.equal(db.tables.app_users.length, 1);
+});
+
+test('login is refused before email verification and works afterwards', async () => {
+  const db = authDb();
+  const created = await registerEmailAccount(db, {
+    email: 'verify-me@example.invalid',
+    password: 'password-123',
+  });
+  assert.equal(created.kind, 'created');
+  if (created.kind !== 'created') return;
+
+  const blocked = await loginEmailAccount(db, { email: 'verify-me@example.invalid', password: 'password-123' });
+  assert.equal(blocked.kind, 'unverified');
+
+  const verified = await verifyEmailAccount(db, created.verificationToken);
+  assert.equal(verified.kind, 'ok');
+  if (verified.kind !== 'ok') return;
+
+  const session = verifySessionToken(verified.session.token);
+  assert.ok(session);
+  assert.equal(session?.provider, 'email');
+  assert.equal(session?.email, 'verify-me@example.invalid');
+  assert.equal(session?.emailVerified, true);
+  assert.ok(db.tables.dist_sessions.some(row => row.sid === verified.session.sid && row.status === 'active'));
+
+  const login = await loginEmailAccount(db, { email: 'verify-me@example.invalid', password: 'password-123' });
+  assert.equal(login.kind, 'ok');
+  if (login.kind !== 'ok') return;
+  assert.equal(verifySessionToken(login.session.token)?.emailVerified, true);
+
+  const wrong = await loginEmailAccount(db, { email: 'verify-me@example.invalid', password: 'not-the-password' });
+  assert.equal(wrong.kind, 'invalid');
+
+  // The verification token is single-use.
+  const replay = await verifyEmailAccount(db, created.verificationToken);
+  assert.equal(replay.kind, 'invalid');
+});
+
+test('an expired verification token is rejected', async () => {
+  const db = authDb();
+  const created = await registerEmailAccount(db, {
+    email: 'expired@example.invalid',
+    password: 'password-123',
+  });
+  assert.equal(created.kind, 'created');
+  if (created.kind !== 'created') return;
+
+  db.tables.dist_auth_tokens[0].expires_at = new Date(Date.now() - 60_000).toISOString();
+  const result = await verifyEmailAccount(db, created.verificationToken);
+  assert.equal(result.kind, 'invalid');
+  assert.equal(db.tables.app_users[0].email_verified_at, undefined);
+});

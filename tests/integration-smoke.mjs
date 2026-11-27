@@ -47,7 +47,7 @@ async function stop(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
-async function startServer(distributionEnabled, { useEnvFile = false } = {}) {
+async function startServer(distributionEnabled, { useEnvFile = false, supabaseConfigured = false } = {}) {
   const port = await availablePort();
   const origin = `http://127.0.0.1:${port}`;
   const output = [];
@@ -58,13 +58,21 @@ async function startServer(distributionEnabled, { useEnvFile = false } = {}) {
     AUTH_SECRET: 'integration-test-secret-that-is-longer-than-thirty-two-bytes',
     GOOGLE_CLIENT_ID: 'dummy-google-client',
     GOOGLE_CLIENT_SECRET: 'dummy-google-secret',
+    GOOGLE_OAUTH_VERIFIED: 'true',
     DISCORD_CLIENT_ID: 'dummy-discord-client',
     DISCORD_CLIENT_SECRET: 'dummy-discord-secret',
+    DISCORD_OAUTH_VERIFIED: 'true',
     STRIPE_WEBHOOK_SECRET: 'whsec_integration_test_only',
     SUPABASE_URL: '',
     NEXT_PUBLIC_SUPABASE_URL: '',
     SUPABASE_SERVICE_ROLE_KEY: '',
   };
+  if (supabaseConfigured) {
+    // Presence only. These are not real credentials and no request is sent.
+    env.SUPABASE_URL = 'https://integration-test.supabase.co';
+    env.NEXT_PUBLIC_SUPABASE_URL = 'https://integration-test.supabase.co';
+    env.SUPABASE_SERVICE_ROLE_KEY = 'integration-test-service-role-key';
+  }
   if (useEnvFile) delete env.DISTRIBUTION_ENABLED;
   else env.DISTRIBUTION_ENABLED = distributionEnabled;
   const child = spawn(process.execPath, [nextBin, 'start', '-p', String(port)], {
@@ -121,7 +129,7 @@ try {
   await stop(disabled.child);
 }
 
-const enabled = await startServer('true');
+const enabled = await startServer('true', { supabaseConfigured: true });
 try {
   const pages = ['/', '/beats', '/distribution', '/distribution/studio', '/admin', '/admin/distribution', '/login', '/signup', '/library', '/profile'];
   for (const page of pages) {
@@ -163,6 +171,15 @@ try {
   const session = await fetch(`${enabled.origin}/api/auth/session`);
   assert.equal(session.status, 200);
   assert.deepEqual(await session.json(), { user: null });
+
+  const providers = await fetch(`${enabled.origin}/api/auth/providers`);
+  assert.equal(providers.status, 200);
+  const providerStatus = await providers.json();
+  assert.deepEqual(providerStatus.email.missing, [], 'configured email auth reports no missing names');
+  assert.equal(providerStatus.google.available, true, 'a tested provider with DB config should be available');
+  assert.equal(providerStatus.discord.available, true, 'a tested provider with DB config should be available');
+  assert.equal(JSON.stringify(providerStatus).includes('dummy-google-secret'), false, 'provider secrets must never be returned');
+  assert.equal(JSON.stringify(providerStatus).includes('integration-test-service-role-key'), false, 'service-role values must never be returned');
 
   for (const provider of ['google', 'discord']) {
     const response = await fetch(`${enabled.origin}/api/auth/${provider}`, { redirect: 'manual' });
@@ -230,6 +247,29 @@ try {
   assert.ok(studioApi.status === 401 || studioApi.status === 403, 'studio API must still require artist identity');
   const adminApi = await fetch(`${fromEnvFile.origin}/api/admin/releases`, { redirect: 'manual' });
   assert.ok(adminApi.status === 401 || adminApi.status === 403, 'staff API must still require authorization');
+  const providers = await fetch(`${fromEnvFile.origin}/api/auth/providers`);
+  assert.equal(providers.status, 200);
+  const providerStatus = await providers.json();
+  assert.equal(providerStatus.email.available, false, 'email auth must be unavailable without Supabase config');
+  assert.ok(providerStatus.email.missing.includes('SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)'));
+  assert.ok(providerStatus.email.missing.includes('SUPABASE_SERVICE_ROLE_KEY'));
+  assert.equal(providerStatus.google.available, false, 'OAuth cannot be available without the user database');
+  assert.equal(providerStatus.discord.available, false, 'OAuth cannot be available without the user database');
+
+  for (const route of ['signup', 'login']) {
+    const response = await fetch(`${fromEnvFile.origin}/api/auth/email/${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ email: 'local-auth-test@example.invalid', password: 'password-123' }),
+    });
+    assert.equal(response.status, 503, `${route} must fail closed without Supabase config`);
+    const body = await response.json();
+    assert.equal(body.code, 'auth_not_configured');
+    assert.ok(Array.isArray(body.missing));
+    assert.ok(body.missing.includes('SUPABASE_SERVICE_ROLE_KEY'));
+    assert.equal(JSON.stringify(body).includes('dummy-google-secret'), false, 'provider secrets must never be returned');
+  }
+
   const invalid = await fetch(`${fromEnvFile.origin}/distribution/does-not-exist`, { redirect: 'manual' });
   assert.equal(invalid.status, 404, 'invalid Distribution routes must stay 404');
   for (const beatstorePage of ['/', '/beats', '/library', '/profile']) {

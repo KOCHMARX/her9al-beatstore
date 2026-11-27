@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/db';
 import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { createAuthToken } from '@/lib/auth-tokens';
+import { emailAuthConfigurationError } from '@/lib/auth-config';
 
 export const runtime = 'nodejs';
 
@@ -11,6 +12,14 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
   if (!/^\S+@\S+\.\S+$/.test(email)) return NextResponse.json({ error: 'Enter a valid email.' }, { status: 400 });
+
+  const config = emailAuthConfigurationError();
+  if (config) {
+    return NextResponse.json(
+      { error: config.message, code: config.code, missing: config.missing },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 
   const limited = await rateLimit(req, { action: 'password-reset-request', limit: 5, windowSeconds: 3600, identifier: email });
   if (!limited.allowed) return rateLimitDeniedResponse(limited);

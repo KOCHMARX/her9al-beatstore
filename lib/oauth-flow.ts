@@ -16,6 +16,13 @@ export const OAUTH_ENV_NAMES: Record<OAuthProvider, readonly string[]> = {
   discord: ['DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET', 'AUTH_SECRET'],
 };
 
+// Presence of client credentials is not proof that a real callback works. The
+// operator must complete a real sign-in, then set the matching flag to true.
+export const OAUTH_VERIFIED_ENV: Record<OAuthProvider, string> = {
+  google: 'GOOGLE_OAUTH_VERIFIED',
+  discord: 'DISCORD_OAUTH_VERIFIED',
+};
+
 export type OAuthProfile = {
   provider: OAuthProvider;
   providerUserId: string;
@@ -42,6 +49,28 @@ export type OAuthCallbackOutcome =
 
 export function missingOAuthEnv(provider: OAuthProvider, env: OAuthEnv = process.env): string[] {
   return OAUTH_ENV_NAMES[provider].filter(name => !(env[name] || '').trim());
+}
+
+export function isOAuthVerified(provider: OAuthProvider, env: OAuthEnv = process.env): boolean {
+  return (env[OAUTH_VERIFIED_ENV[provider]] || '').trim() === 'true';
+}
+
+export type OAuthProviderStatus = {
+  configured: boolean;
+  tested: boolean;
+  available: boolean;
+  missing: string[];
+};
+
+export function oauthProviderStatus(provider: OAuthProvider, env: OAuthEnv = process.env): OAuthProviderStatus {
+  const missing = missingOAuthEnv(provider, env);
+  const tested = isOAuthVerified(provider, env);
+  return {
+    configured: missing.length === 0,
+    tested,
+    available: missing.length === 0 && tested,
+    missing,
+  };
 }
 
 export function logMissingOAuthEnv(provider: OAuthProvider, missing: string[]) {
@@ -87,6 +116,9 @@ export function startOAuthFlow(
   if (missing.length) {
     logMissingOAuthEnv(provider, missing);
     return { kind: 'config', missing, path: oauthConfigPath(provider) };
+  }
+  if (!isOAuthVerified(provider, env)) {
+    return { kind: 'config', missing: [], path: oauthErrorPath(provider, 'not_verified') };
   }
   const redirectUri = oauthRedirectUri(provider, input, env);
   if (!redirectUri) return { kind: 'origin', path: oauthErrorPath(provider, 'origin') };
@@ -145,6 +177,7 @@ export async function completeOAuthFlow(input: {
     logMissingOAuthEnv(provider, missing);
     return fail('not_configured');
   }
+  if (!isOAuthVerified(provider, env)) return fail('not_verified');
   if (!input.code || !stateMatches(input.savedState, input.state)) return fail('state');
   if (!pkceMatches(input.savedCodeVerifier, input.savedCodeChallenge)) return fail('pkce');
   if (!input.redirectUri) return fail('origin');

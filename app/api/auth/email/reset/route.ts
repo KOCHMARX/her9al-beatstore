@@ -4,6 +4,7 @@ import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-s
 import { authTokenMatches, hashAuthToken } from '@/lib/auth-tokens';
 import { hashPassword } from '@/lib/password';
 import { revokeAllUserSessions } from '@/lib/session-store';
+import { emailAuthConfigurationError } from '@/lib/auth-config';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +16,14 @@ export async function POST(req: NextRequest) {
   const password = String(body.password || '');
   if (!token) return NextResponse.json({ error: 'Reset token is required.' }, { status: 400 });
   if (password.length < 8 || password.length > 200) return NextResponse.json({ error: 'Password must be 8-200 characters.' }, { status: 400 });
+
+  const config = emailAuthConfigurationError();
+  if (config) {
+    return NextResponse.json(
+      { error: config.message, code: config.code, missing: config.missing },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 
   const limited = await rateLimit(req, { action: 'password-reset', limit: 10, windowSeconds: 3600, identifier: hashAuthToken(token).slice(0, 32) });
   if (!limited.allowed) return rateLimitDeniedResponse(limited);

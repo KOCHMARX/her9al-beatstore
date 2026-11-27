@@ -28,11 +28,14 @@ Keep your existing variables and add:
 Existing direct-login variables:
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `SUPABASE_URL` — same Project URL, used by server-only database routes
 - `AUTH_SECRET`
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
 - `DISCORD_CLIENT_ID`
 - `DISCORD_CLIENT_SECRET`
+
+OAuth buttons are hidden until the provider credentials exist **and** a real sign-in has succeeded, after which set `GOOGLE_OAUTH_VERIFIED=true` or `DISCORD_OAUTH_VERIFIED=true`. Credentials alone are not treated as tested.
 
 Optional live card payments:
 - `STRIPE_SECRET_KEY`
@@ -58,7 +61,24 @@ npm run test:smoke
 npm run dev
 ```
 
-`npm run dev` starts `http://localhost:3000`. Point `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` at an authorized isolated project; never run any `supabase/*.sql` draft against Production. The smoke test starts its own local Next server with dummy credentials, verifies the default-off 404 gate, a real `.env.local`, protected APIs and Beatstore routes, and stops them automatically.
+`npm run dev` starts `http://localhost:3000`. Point `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_URL` and the server-only keys at an authorized isolated project; never run any `supabase/*.sql` draft against Production. The smoke test starts its own local Next server with dummy credentials, verifies the default-off 404 gate, a real `.env.local`, protected APIs, auth-configuration errors and Beatstore routes, and stops them automatically.
+
+### Local authentication (`/signup`, `/login`)
+
+Email/password registration uses Supabase Postgres plus a server-only service-role client, scrypt password hashes and a signed `her9al_session` cookie. Supabase Auth is not the email backend. The exact values, dashboard locations, schema order, verification flow and OAuth test rule are in [`AUTH_SETUP.txt`](AUTH_SETUP.txt).
+
+The minimum server-only variables for email auth are:
+
+```text
+NEXT_PUBLIC_SUPABASE_URL=https://YOURPROJECT.supabase.co
+SUPABASE_URL=https://YOURPROJECT.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_OR_SECRET_KEY
+AUTH_SECRET=YOUR_LONG_RANDOM_VALUE
+```
+
+Add `NEXT_PUBLIC_SUPABASE_ANON_KEY` for the browser Supabase client. Keep the service-role key out of every `NEXT_PUBLIC_` variable. After editing `.env.local`, stop and restart Next. `/api/auth/providers` reports which variables are missing without returning secret values; signup and login return the same actionable names instead of the old generic unavailable message.
+
+In local development the signup response includes a one-time verification token and the page links to `/verify-email`; production intentionally omits that token and still requires an authorized email-delivery provider.
 
 ### Local Distribution (`/distribution`)
 

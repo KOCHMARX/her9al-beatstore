@@ -22,12 +22,14 @@ export default function AdminDistribution() {
   const [claimReasons, setClaimReasons] = useState<Record<string, string>>({});
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [forbidden, setForbidden] = useState(false);
   const [msg, setMsg] = useState('');
   const [rightsMsg, setRightsMsg] = useState('');
   const [viewerRole, setViewerRole] = useState('');
 
   const load = () => fetch('/api/admin/releases', { cache: 'no-store' }).then(async r => {
-    if (r.status === 401 || r.status === 403) { location.href = '/login'; return { releases: [] }; }
+    if (r.status === 401) { location.href = '/login'; return { releases: [] }; }
+    if (r.status === 403) { setForbidden(true); setReady(true); return { releases: [] }; }
     return r.json();
   }).then(j => { setItems(j.releases || []); setViewerRole(j.viewerRole || ''); setReady(true); }).catch(() => { setLoadError(true); setReady(true); });
 
@@ -71,6 +73,13 @@ export default function AdminDistribution() {
     setRightsMsg(res.ok ? `Rights evidence ${j.state || 'updated'}.` : j.error || 'Error.');
     if (res.ok) loadRights();
   };
+
+  if (forbidden) return (
+    <main>
+      <SiteHeader />
+      <section className="section page"><div className="forbidden"><h1>403</h1><p>This account is not HER9AL staff.</p></div></section>
+    </main>
+  );
 
   return (
     <main>

@@ -3,7 +3,7 @@
 import SiteHeader from '@/components/SiteHeader';
 import Link from 'next/link';
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, ImagePlus, Music2 } from 'lucide-react';
+import { Camera, CheckCircle2, Disc3, ImagePlus, Music2 } from 'lucide-react';
 
 export default function Profile() {
   const [u, setU] = useState<any>(null);
@@ -13,7 +13,15 @@ export default function Profile() {
   const [avatarMsg, setAvatarMsg] = useState('');
   const [avatarProgress, setAvatarProgress] = useState(0);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [distributionEnabled, setDistributionEnabled] = useState<boolean | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    fetch('/api/public-config', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : { distributionEnabled: false })
+      .then(j => setDistributionEnabled(j.distributionEnabled === true))
+      .catch(() => setDistributionEnabled(false));
+  }, []);
 
   useEffect(() => {
     fetch('/api/profile', { cache: 'no-store' })
@@ -160,6 +168,22 @@ export default function Profile() {
                 <p>Every paid beat stays linked to your HER9AL account. Download your purchased files again whenever you need them.</p>
                 <Link href="/library" className="secondary inline-btn">Open My Beats</Link>
               </div>
+
+              {distributionEnabled === true && (
+                <div className="panel music-library-card">
+                  <div className="library-icon"><Disc3 size={24}/></div>
+                  <h2>Your releases</h2>
+                  <p>Prepare a release from the same HER9AL artist identity. Store delivery stays manual through a licensed distributor; submission is not publication.</p>
+                  <Link href="/distribution/studio" className="secondary inline-btn">Open Distribution Studio</Link>
+                </div>
+              )}
+              {distributionEnabled === false && (
+                <div className="panel music-library-card">
+                  <div className="library-icon"><Disc3 size={24}/></div>
+                  <h2>Distribution</h2>
+                  <p>Distribution is currently unavailable in this deployment. Artist submissions and store delivery are disabled.</p>
+                </div>
+              )}
             </div>
           </>
         )}

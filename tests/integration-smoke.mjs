@@ -81,7 +81,7 @@ try {
     assert.equal(response.status, 200, `${page} should render with Distribution disabled`);
   }
 
-  const gatedPages = ['/distribution', '/distribution/studio', '/admin/distribution'];
+  const gatedPages = ['/distribution', '/distribution/studio', '/admin/distribution', '/distribution/does-not-exist'];
   for (const page of gatedPages) {
     const response = await fetch(`${disabled.origin}${page}`, { redirect: 'manual' });
     assert.equal(response.status, 404, `${page} must fail closed when Distribution is disabled`);
@@ -130,6 +130,14 @@ try {
 
   const home = await (await fetch(`${enabled.origin}/`)).text();
   assert.match(home, /Open Distribution Room/, 'homepage promo should return when enabled');
+
+  const landing = await (await fetch(`${enabled.origin}/distribution`)).text();
+  assert.match(landing, /GET YOUR RELEASE/, 'Distribution landing should render when enabled');
+  assert.match(landing, /manual delivery through a licensed distributor/i);
+  assert.match(landing, /royalty statements, rates, splits and payouts are not available here/i);
+
+  const invalid = await fetch(`${enabled.origin}/distribution/does-not-exist`, { redirect: 'manual' });
+  assert.equal(invalid.status, 404, 'unknown Distribution routes must stay 404 when enabled');
 
   const protectedGets = ['/api/profile', '/api/library', '/api/admin/beats', '/api/distribution/artist', '/api/distribution/releases', '/api/admin/releases'];
   for (const route of protectedGets) {

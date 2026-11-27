@@ -54,7 +54,7 @@ export default function Distribution() {
           ))}
         </div>
         <div className="cta"><Link href="/distribution/studio" className="primary small"><UploadCloud size={16} /> Open the studio</Link></div>
-        <div className="panel dist-disclaimer"><ShieldCheck size={20} className="dist-card-icon" /><div><strong>Transparent delivery workflow</strong><p>HER9AL currently prepares releases for manual delivery through a licensed distributor. This website does not automatically upload to Spotify, Apple Music, or other stores, and submission does not guarantee acceptance.</p></div></div>
+        <div className="panel dist-disclaimer"><ShieldCheck size={20} className="dist-card-icon" /><div><strong>Transparent delivery and royalty workflow</strong><p>HER9AL currently prepares releases for manual delivery through a licensed distributor. This website does not automatically upload to Spotify, Apple Music, or other stores, and submission does not guarantee acceptance. Live royalty statements, rates, splits and payouts are not available here; any ledger mechanics are hypothetical until verified statements and an authorized payout process exist.</p></div></div>
       </section>
       <footer>© 2026 HER9AL. All rights reserved.</footer>
     </main>

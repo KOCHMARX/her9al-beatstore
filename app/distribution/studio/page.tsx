@@ -351,7 +351,7 @@ export default function Studio() {
                 <p>Status: <b>{STATUS_LABEL[detail.status] || detail.status}</b> · {detail.release_type} · {detail.tracks?.length || 0} track(s) · {detail.release_date || 'No date'}</p>
                 {detail.reject_reason && <p className="dist-note">Reason: {detail.reject_reason}</p>}
                 {detail.admin_note && <p className="dist-note">Note from HER9AL: {detail.admin_note}</p>}
-                <p className="profile-help">Delivery is manual through a licensed distributor. A status of “Delivery package prepared” or “Live (confirmed)” means an administrator confirmed the real workflow.</p>
+                <p className="profile-help">Delivery is manual through a licensed distributor. A status of “Delivery package prepared” or “Live (confirmed)” means an administrator confirmed the real workflow. Royalty rates, statements, splits and payouts are not available or calculated here.</p>
                 <h3 className="dist-sub">Status history</h3>
                 {detail.events?.length ? (
                   <ul className="dist-timeline">

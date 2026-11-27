@@ -1,6 +1,7 @@
 'use client';
 
 import SiteHeader from '@/components/SiteHeader';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Disc3, Plus, Trash2, Upload } from 'lucide-react';
 import { GENRES, MOODS, STYLES } from '@/lib/catalog';
@@ -21,6 +22,7 @@ export default function Admin() {
   const [albums, setAlbums] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [viewerRole, setViewerRole] = useState('');
+  const [distributionEnabled, setDistributionEnabled] = useState(false);
   const [tab, setTab] = useState<'beats' | 'albums' | 'users'>('beats');
   const [form, setForm] = useState<any>(emptyBeat);
   const [albumForm, setAlbumForm] = useState<any>({ title: '', cover_url: '', published: true });
@@ -45,6 +47,13 @@ export default function Admin() {
   };
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    fetch('/api/public-config', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : { distributionEnabled: false })
+      .then(j => setDistributionEnabled(j.distributionEnabled === true))
+      .catch(() => setDistributionEnabled(false));
+  }, []);
 
   const upload = (kind: string, file: File, target: 'beat' | 'album' | 'catalog' = 'beat', catalogId?: string) => {
     setBusy(`Uploading ${kind}…`);
@@ -114,6 +123,7 @@ export default function Admin() {
       <button className={tab==='beats'?'active':''} onClick={()=>setTab('beats')}>Beats</button>
       <button className={tab==='albums'?'active':''} onClick={()=>setTab('albums')}>Albums</button>
       <button className={tab==='users'?'active':''} onClick={()=>setTab('users')}>Users & roles</button>
+      {distributionEnabled && ['owner','admin','editor'].includes(viewerRole) && <Link href="/admin/distribution" className="secondary small">Distribution queue</Link>}
     </div></div>
 
     {tab==='beats'&&<div className="admin-grid"><div className="panel add-beat"><h2><Plus size={19}/> Add a beat</h2>

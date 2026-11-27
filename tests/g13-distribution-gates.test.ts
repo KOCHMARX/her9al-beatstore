@@ -3,8 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-  ISRC_PREFIXES, isAllocatedIsrcPrefix, isValidIsrc, isValidIsrcFormat,
-  normalizeIsrc, validateReleaseIsrcs,
+  classifyIsrc, isValidIsrc, isValidIsrcFormat, normalizeIsrc, validateReleaseIsrcs,
 } from '../lib/distribution.ts';
 import {
   registerVerifiedAsset, verifyArtistImageBytes, verifyDistributionAssetBytes, verifyRegisteredAssets,
@@ -198,12 +197,14 @@ test('G1.3 ISRC accepts valid 12-character identifiers without a derived control
   assert.equal(isValidIsrc('USAAA7700000'), true);
   assert.equal(isValidIsrc('USAAA7700001'), true);
   assert.equal(isValidIsrcFormat('USAAA7700001'), true);
+  assert.equal(classifyIsrc('us-aaa-77-00001').allocation, 'UNVERIFIED');
 });
 
 test('G1.3 ISRC rejects invalid lengths and invalid characters at every position', () => {
   assert.equal(isValidIsrc('USAAA770000'), false);
   assert.equal(isValidIsrc('USAAA77000000'), false);
   assert.equal(isValidIsrc('123'), false);
+  assert.equal(classifyIsrc('USAAA77000A0').reason, 'INVALID_FORMAT');
   const invalidAtEveryPosition = [
     '1SAAA7700000', 'U1AAA7700000',
     'US!AA7700000', 'USA!A7700000', 'USAA!7700000',
@@ -212,17 +213,18 @@ test('G1.3 ISRC rejects invalid lengths and invalid characters at every position
   ];
   for (const candidate of invalidAtEveryPosition) {
     assert.equal(isValidIsrc(candidate), false, candidate);
+    assert.equal(classifyIsrc(candidate).ok, false, candidate);
   }
 });
 
-test('G1.3 ISRC rejects unallocated prefixes and never claims allocation or ownership', () => {
-  assert.equal(isValidIsrcFormat('ZZAAA7700000'), true);
-  assert.equal(isAllocatedIsrcPrefix('ZZ'), false);
-  assert.equal(isValidIsrc('ZZAAA7700000'), false);
-  assert.equal(
-    validateReleaseIsrcs([{ isrc: 'ZZAAA7700000' }], true),
-    'Every track needs a valid, allocated ISRC.',
-  );
+test('G1.3 structurally valid ISRCs with unknown prefixes remain UNVERIFIED', () => {
+  const unknownPrefix = 'ZZAAA7700000';
+  assert.equal(isValidIsrcFormat(unknownPrefix), true);
+  assert.equal(isValidIsrc(unknownPrefix), true);
+  const classification = classifyIsrc('zz-aaa-77-00000');
+  assert.equal(classification.ok, true);
+  assert.equal(classification.allocation, 'UNVERIFIED');
+  assert.equal(validateReleaseIsrcs([{ isrc: unknownPrefix }], true), null);
 });
 
 test('G1.3 duplicate ISRC detection uses normalized identifiers', () => {
@@ -235,11 +237,12 @@ test('G1.3 duplicate ISRC detection uses normalized identifiers', () => {
 });
 
 test('G1.3 malformed ISRCs are rejected by the server submit guard', () => {
-  const rejected = 'Every track needs a valid, allocated ISRC.';
+  const rejected = 'Every track needs a valid ISRC.';
   assert.equal(validateReleaseIsrcs([{ isrc: '' }], true), rejected);
   assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA77000A0' }], true), rejected);
   assert.equal(validateReleaseIsrcs([{ isrc: 'USAAA770000' }], true), rejected);
   assert.equal(validateReleaseIsrcs([{ isrc: '' }], false), null);
+  assert.equal(validateReleaseIsrcs([{ isrc: 'ZZAAA7700000' }], true), null);
   const route = readFileSync(join(process.cwd(), 'app', 'api', 'distribution', 'releases', 'route.ts'), 'utf8');
   assert.match(route, /validateReleaseIsrcs\(payload\.tracks as Track\[\], true\)/);
 });
@@ -252,11 +255,11 @@ test('G1.3 ISRCs are artist-supplied and never auto-assigned or derived', () => 
 
   const lib = readFileSync(join(process.cwd(), 'lib', 'distribution.ts'), 'utf8');
   assert.equal(/checkDigit|check_digit|mod-10|weighted/i.test(lib), false);
+  assert.equal(/ISRC_PREFIXES|isAllocatedIsrcPrefix/i.test(lib), false);
   const sql = readFileSync(join(process.cwd(), 'supabase', 'v15_g13_asset_rights.sql'), 'utf8');
   assert.equal(/check_digit|checksum|weighted|mod\s*10/i.test(sql), false);
-  for (const prefix of ISRC_PREFIXES) {
-    assert.match(sql, new RegExp(`'${prefix}'`), `missing SQL prefix ${prefix}`);
-  }
+  assert.equal(/substr\(normalized, 1, 2\)/i.test(sql), false);
+  assert.match(sql, /normalized ~ '\^\[A-Z\]\{2\}\[A-Z0-9\]\{3\}\[0-9\]\{7\}\$'/);
 });
 
 test('G1.3 rights checkbox alone never passes the submit guard', async () => {

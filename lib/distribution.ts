@@ -44,18 +44,28 @@ export function canonicalUploadType(kind: 'audio' | 'art', _value: unknown, file
   return '';
 }
 
-// ISRC (ISO 3901 / IFPI): exactly 12 characters. The first two are an allocated
-// agency prefix, the next three a registrant code, the next two a year and the
-// final five a designation. There is no derived control character. Format and
-// prefix validation never proves that an ISRC was allocated to the submitted
-// recording; the artist-supplied value is retained as given.
-export const ISRC_PREFIXES = [
-  'AD', 'AE', 'AL', 'AM', 'AR', 'AT', 'AU', 'BE', 'BG', 'BR', 'CA', 'CH', 'CL', 'CN',
-  'CO', 'CZ', 'DE', 'DK', 'DZ', 'EE', 'EG', 'ES', 'FI', 'FR', 'GB', 'GR', 'HK', 'HR',
-  'HU', 'ID', 'IE', 'IL', 'IN', 'IS', 'IT', 'JP', 'KE', 'KR', 'LT', 'LU', 'LV', 'MX',
-  'MY', 'NG', 'NL', 'NO', 'NZ', 'PH', 'PL', 'PT', 'RO', 'RU', 'SE', 'SG', 'SI', 'SK',
-  'TH', 'TR', 'TW', 'UA', 'US', 'VN', 'ZA',
-] as const;
+// ISRC (ISO 3901 / IFPI): exactly 12 characters with no derived control
+// character. Structural validation is deliberately separate from allocation
+// verification. A locally curated prefix list is not authoritative and must
+// never reject a structurally valid identifier. Allocation evidence is supplied
+// only by a trusted server-side integration; it is never derived from a prefix
+// and never auto-assigned.
+export type IsrcAllocationState = 'UNVERIFIED' | 'VERIFIED' | 'INVALID';
+
+export type IsrcAllocationEvidence = {
+  isrc: string;
+  state: Extract<IsrcAllocationState, 'VERIFIED' | 'INVALID'>;
+  authority: string;
+  source: string;
+  checkedAt: string;
+};
+
+export type IsrcClassification = {
+  ok: boolean;
+  isrc: string;
+  allocation: IsrcAllocationState | null;
+  reason?: 'INVALID_FORMAT' | 'CONFIRMED_INVALID_ALLOCATION';
+};
 
 export function normalizeIsrc(value: unknown) {
   return clean(value, 24).toUpperCase().replace(/[\s-]/g, '');
@@ -65,18 +75,64 @@ export function isValidIsrcFormat(value: unknown) {
   return /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(normalizeIsrc(value));
 }
 
-export function isAllocatedIsrcPrefix(value: unknown) {
-  const prefix = normalizeIsrc(value).slice(0, 2);
-  return (ISRC_PREFIXES as readonly string[]).includes(prefix);
-}
-
+// Structural alias retained for call sites; it does not assert allocation.
 export function isValidIsrc(value: unknown) {
-  return isValidIsrcFormat(value) && isAllocatedIsrcPrefix(value);
+  return isValidIsrcFormat(value);
 }
 
-export function validateReleaseIsrcs(tracks: readonly { isrc?: unknown }[], required: boolean) {
+function isIsoTimestamp(value: unknown) {
+  const text = clean(value, 40);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(text)) return false;
+  return !Number.isNaN(Date.parse(text));
+}
+
+function isAuthoritativeIsrcEvidence(value: unknown, expectedIsrc: string): value is IsrcAllocationEvidence {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<IsrcAllocationEvidence>;
+  return (
+    typeof candidate.isrc === 'string'
+    && normalizeIsrc(candidate.isrc) === expectedIsrc
+    && (candidate.state === 'VERIFIED' || candidate.state === 'INVALID')
+    && typeof candidate.authority === 'string' && clean(candidate.authority, 80).length > 0
+    && typeof candidate.source === 'string' && clean(candidate.source, 300).length > 0
+    && typeof candidate.checkedAt === 'string' && isIsoTimestamp(candidate.checkedAt)
+  );
+}
+
+function authoritativeIsrcEvidence(value: unknown, isrc: string) {
+  const candidates = Array.isArray(value) ? value : [value];
+  return candidates.filter((candidate): candidate is IsrcAllocationEvidence => isAuthoritativeIsrcEvidence(candidate, isrc));
+}
+
+export function classifyIsrc(value: unknown, evidence?: unknown): IsrcClassification {
+  const isrc = normalizeIsrc(value);
+  if (!isValidIsrcFormat(isrc)) {
+    return { ok: false, isrc, allocation: null, reason: 'INVALID_FORMAT' };
+  }
+  const matches = authoritativeIsrcEvidence(evidence, isrc);
+  if (matches.some(item => item.state === 'INVALID')) {
+    return { ok: false, isrc, allocation: 'INVALID', reason: 'CONFIRMED_INVALID_ALLOCATION' };
+  }
+  if (matches.some(item => item.state === 'VERIFIED')) {
+    return { ok: true, isrc, allocation: 'VERIFIED' };
+  }
+  return { ok: true, isrc, allocation: 'UNVERIFIED' };
+}
+
+export function validateReleaseIsrcs(
+  tracks: readonly { isrc?: unknown }[],
+  required: boolean,
+  evidence?: unknown,
+) {
   const values = tracks.map(track => normalizeIsrc(track.isrc));
-  if (required && values.some(value => !isValidIsrc(value))) return 'Every track needs a valid, allocated ISRC.';
+  if (required && values.some(value => !isValidIsrcFormat(value))) return 'Every track needs a valid ISRC.';
+  for (const value of values) {
+    if (!value) continue;
+    const classification = classifyIsrc(value, evidence);
+    if (!classification.ok && classification.reason === 'CONFIRMED_INVALID_ALLOCATION') {
+      return 'One or more ISRCs have confirmed invalid allocations.';
+    }
+  }
   const provided = values.filter(Boolean);
   if (new Set(provided).size !== provided.length) return 'Each track needs a unique ISRC.';
   return null;

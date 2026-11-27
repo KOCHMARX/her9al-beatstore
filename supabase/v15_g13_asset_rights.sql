@@ -2,23 +2,16 @@
 -- ADDITIVE DRAFT / NOT APPLIED. This file must not be run against Production or
 -- any existing project. No migration was applied during G1.3.
 
--- Conservative locally curated allocation prefixes. Completeness against the
--- current official IFPI list is BLOCKED under the no-remote constraint; this
--- deliberately rejects unallocated-looking prefixes such as ZZ and never proves
--- allocation or ownership of an individual identifier.
+-- Structural ISRC validation only. Allocation is NOT inferred from a two-letter
+-- prefix: a structurally valid but unverified ISRC is accepted as UNVERIFIED.
+-- VERIFIED or confirmed INVALID states require authoritative evidence from a
+-- trusted server-side integration and never come from a locally curated list.
 create or replace function public.her9al_valid_isrc(p_isrc text)
 returns boolean language plpgsql immutable as $$
 declare
   normalized text := upper(regexp_replace(coalesce(p_isrc, ''), '[\s-]', '', 'g'));
 begin
-  if normalized !~ '^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$' then return false; end if;
-  return substr(normalized, 1, 2) = any(array[
-    'AD','AE','AL','AM','AR','AT','AU','BE','BG','BR','CA','CH','CL','CN',
-    'CO','CZ','DE','DK','DZ','EE','EG','ES','FI','FR','GB','GR','HK','HR',
-    'HU','ID','IE','IL','IN','IS','IT','JP','KE','KR','LT','LU','LV','MX',
-    'MY','NG','NL','NO','NZ','PH','PL','PT','RO','RU','SE','SG','SI','SK',
-    'TH','TR','TW','UA','US','VN','ZA'
-  ]);
+  return normalized ~ '^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$';
 end $$;
 
 create table if not exists public.dist_assets (

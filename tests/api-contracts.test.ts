@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
-import { allowedOrigins, isAllowedOrigin, preferredAppOrigin } from '../lib/origin-policy.ts';
+import { allowedOrigins, csrfAllowedOrigins, isAllowedCsrfOrigin, isAllowedOrigin, preferredAppOrigin } from '../lib/origin-policy.ts';
 import { canAssignRole, canConfirmDelivery, canViewAdmin } from '../lib/role-policy.ts';
 import { paidCheckoutAmount, paidCheckoutOrderId } from '../lib/webhook-events.ts';
 import { stateMatches } from '../lib/auth-session.ts';
@@ -82,4 +83,62 @@ test('OAuth state comparison accepts exact values only', () => {
   assert.equal(stateMatches('same-state', 'other-state'), false);
   assert.equal(stateMatches('short', 'longer'), false);
   assert.equal(stateMatches(null, 'state'), false);
+});
+
+function walkTs(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) return walkTs(path);
+    return path.endsWith('.ts') ? [path] : [];
+  });
+}
+
+test('rate-limit denials distinguish shared-backend outages from real limits', () => {
+  const guarded = walkTs('app/api').filter(path => readFileSync(path, 'utf8').includes('rateLimit('));
+  assert.ok(guarded.length >= 20);
+  for (const path of guarded) {
+    const source = readFileSync(path, 'utf8');
+    assert.equal(source.includes('rateLimitResponse('), false, `${path} still uses the 429-only response`);
+    assert.match(source, /rateLimitDeniedResponse\(limited\)/);
+  }
+  const security = readFileSync('lib/api-security.ts', 'utf8');
+  assert.match(security, /status: 503/);
+  assert.match(security, /result\.unavailable/);
+});
+
+test('public error, logout and session responses follow G1.1 hardening', () => {
+  const beatDetail = readFileSync('app/api/beats/[slug]/route.ts', 'utf8');
+  assert.equal(beatDetail.includes('error:error.message'), false);
+  assert.match(beatDetail, /This beat could not be loaded right now/);
+
+  const logout = readFileSync('app/api/auth/logout/route.ts', 'utf8');
+  assert.match(logout, /export async function GET/);
+  assert.match(logout, /status: 405/);
+  assert.match(logout, /method: 'POST'|revokeSession/);
+
+  const session = readFileSync('app/api/auth/session/route.ts', 'utf8');
+  assert.match(session, /Cache-Control/);
+  assert.match(session, /no-store/);
+});
+
+test('CSRF allowlist is explicit-only and a hostile Host cannot add an origin', () => {
+  const configured = csrfAllowedOrigins(policy);
+  assert.ok(configured.includes('https://her9al-beatstore.vercel.app'));
+  assert.ok(configured.includes('https://her9al-beatstore-git-feature-distribution-room.vercel.app'));
+  assert.equal(configured.includes('https://evil.example'), false);
+
+  const hostile = {
+    ...policy,
+    requestOrigin: 'https://evil.example',
+    host: 'evil.example',
+    proto: 'https',
+  };
+  assert.equal(csrfAllowedOrigins(hostile).includes('https://evil.example'), false);
+  assert.equal(isAllowedCsrfOrigin('https://evil.example', hostile), false);
+  assert.equal(isAllowedCsrfOrigin('https://her9al-beatstore.vercel.app', hostile), true);
+
+  const local = { ...policy, isProduction: false, requestOrigin: 'http://localhost:3000', host: 'localhost:3000', proto: 'http' };
+  assert.equal(isAllowedCsrfOrigin('http://localhost:3000', local), true);
+  const localHostile = { ...local, requestOrigin: 'https://attacker.example', host: 'attacker.example' };
+  assert.equal(isAllowedCsrfOrigin('https://attacker.example', localHostile), false);
 });

@@ -3,7 +3,7 @@ import { currentUser, isManager, isStaff } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
 import { ADMIN_REVIEW_STATUSES, DELIVERY_STATUSES, STATUS_LABEL, clean, cleanUrl, Track } from '@/lib/distribution';
 import { buildDeliveryPackage } from '@/lib/distributor';
-import { isUuid, rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { isUuid, rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { artistVisibleAuditNote, buildAuditEvent, canAdminDeliver, canAdminReview, reviewReason } from '@/lib/release-workflow';
 
 export const runtime = 'nodejs';
@@ -66,7 +66,7 @@ export async function PATCH(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   if (!isStaff(user)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const limited = await rateLimit(req, { action: 'admin-release-update', limit: 120, windowSeconds: 3600, identifier: user.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const body = await req.json().catch(() => ({}));
   const validStatus = (ADMIN_REVIEW_STATUSES as readonly string[]).includes(body.status)

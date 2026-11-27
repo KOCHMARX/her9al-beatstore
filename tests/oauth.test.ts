@@ -6,12 +6,16 @@ import {
   missingOAuthEnv,
   oauthRedirectUri,
   oauthStateCookie,
+  pkceChallenge,
   startOAuthFlow,
   type OAuthAppUser,
   type OAuthProfile,
 } from '../lib/oauth-flow.ts';
 
 process.env.AUTH_SECRET = 'test-auth-secret';
+
+const pkceVerifier = 'pkce-verifier-for-unit-tests-1234567890ab';
+const pkceChallengeValue = pkceChallenge(pkceVerifier);
 
 const env = {
   GOOGLE_CLIENT_ID: 'fake-google-client-id',
@@ -63,6 +67,8 @@ function baseInput(overrides: Partial<Parameters<typeof completeOAuthFlow>[0]> =
     code: 'auth-code',
     state: 'state-1',
     savedState: 'state-1',
+    savedCodeVerifier: pkceVerifier,
+    savedCodeChallenge: pkceChallengeValue,
     redirectUri: 'https://her9al-preview.vercel.app/api/auth/google/callback',
     env,
     fetchImpl: impl,
@@ -115,6 +121,20 @@ test('OAuth state mismatch, missing state cookie and access_denied redirect safe
   assert.equal(denied.path, '/login?error=google_denied');
 });
 
+test('OAuth callback without a matching PKCE verifier cannot create a session', async () => {
+  const missing = await completeOAuthFlow(baseInput({ savedCodeVerifier: undefined }));
+  assert.equal(missing.kind, 'redirect');
+  assert.equal(missing.path, '/login?error=google_pkce');
+
+  const wrong = await completeOAuthFlow(baseInput({ savedCodeVerifier: 'wrong-verifier' }));
+  assert.equal(wrong.kind, 'redirect');
+  assert.equal(wrong.path, '/login?error=google_pkce');
+
+  const mismatchedChallenge = await completeOAuthFlow(baseInput({ savedCodeChallenge: pkceChallenge('different-verifier') }));
+  assert.equal(mismatchedChallenge.kind, 'redirect');
+  assert.equal(mismatchedChallenge.path, '/login?error=google_pkce');
+});
+
 test('failed token exchange and unverified email do not create a session', async () => {
   const { impl } = fakeFetch([new Response('bad request', { status: 400 })]);
   const tokenFailure = await completeOAuthFlow(baseInput({ fetchImpl: impl }));
@@ -161,6 +181,8 @@ test('successful Google callback creates a signed session with the allowlisted r
   const tokenBody = new URLSearchParams(String(calls[0].init?.body));
   assert.equal(tokenBody.get('redirect_uri'), 'https://her9al-preview.vercel.app/api/auth/google/callback');
   assert.equal(tokenBody.get('code'), 'auth-code');
+  assert.equal(tokenBody.get('code_verifier'), pkceVerifier);
+  assert.equal(tokenBody.get('code_challenge'), null);
 });
 
 test('failed user upsert redirects to a generic database error', async () => {

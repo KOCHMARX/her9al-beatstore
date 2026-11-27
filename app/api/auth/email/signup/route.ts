@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createSessionToken, sessionCookie } from '@/lib/auth-session';
 import { adminDb } from '@/lib/db';
 import { hashPassword } from '@/lib/password';
-import { rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { newEmailAccountRole } from '@/lib/role-policy';
+import { createAuthToken } from '@/lib/auth-tokens';
 
 export const runtime = 'nodejs';
 
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
   if (password.length > 200) return NextResponse.json({ error: 'Password is too long.' }, { status: 400 });
 
   const limited = await rateLimit(req, { action: 'auth-signup', limit: 5, windowSeconds: 3600, identifier: email });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   try {
     const db = adminDb();
@@ -42,9 +42,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Could not create account. Please try again.' }, { status: 400 });
     }
 
-    const token = createSessionToken({ id: user.id, provider: 'email', email: user.email, name: user.display_name, avatar: user.avatar_url });
-    const res = NextResponse.json({ ok: true, user });
-    res.cookies.set(sessionCookie.name, token, sessionCookie.options);
+    const issued = createAuthToken('email_verify', 24 * 3_600);
+    const { error: tokenError } = await db.from('dist_auth_tokens').insert({
+      token_hash: issued.tokenHash,
+      user_id: user.id,
+      purpose: issued.purpose,
+      created_at: new Date(issued.createdAt).toISOString(),
+      expires_at: new Date(issued.expiresAt).toISOString(),
+    });
+    if (tokenError) {
+      console.error('HER9AL VERIFICATION TOKEN ERROR', { code: tokenError.code });
+      return NextResponse.json({ error: 'Account created but verification is unavailable.' }, { status: 503 });
+    }
+
+    // No session is issued here. Production must deliver the token through an
+    // authorized email provider; local development may return it explicitly.
+    const body: { ok: true; verificationRequired: true; verificationToken?: string } = {
+      ok: true,
+      verificationRequired: true,
+    };
+    if (process.env.NODE_ENV !== 'production') body.verificationToken = issued.token;
+    const res = NextResponse.json(body, { status: 202 });
     res.headers.set('Cache-Control', 'no-store');
     return res;
   } catch (error) {

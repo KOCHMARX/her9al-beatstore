@@ -6,7 +6,7 @@ import {
   ART_TYPES, AUDIO_TYPES, LANGUAGES, PLATFORMS, RELEASE_TYPES, LIMITS,
   clean, isValidReleaseDate, Track,
 } from '@/lib/distribution';
-import { rateLimit, rateLimitResponse, rejectCrossSite, isUuid } from '@/lib/api-security';
+import { rateLimit, rateLimitDeniedResponse, rejectCrossSite, isUuid } from '@/lib/api-security';
 import { verifyOwnedStorageObject, verifyReleaseArtwork } from '@/lib/storage-object';
 import { buildAuditEvent, canArtistEdit } from '@/lib/release-workflow';
 
@@ -152,7 +152,7 @@ export async function POST(req: NextRequest) {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const limited = await rateLimit(req, { action: 'distribution-release-submit', limit: 10, windowSeconds: 3600, identifier: user.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const db = adminDb();
   const { data: artist, error: artistError } = await db.from('artist_profiles').select('artist_name').eq('user_id', user.id).maybeSingle();
@@ -192,7 +192,7 @@ export async function PATCH(req: NextRequest) {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const limited = await rateLimit(req, { action: 'distribution-release-submit', limit: 10, windowSeconds: 3600, identifier: user.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const body = await req.json().catch(() => ({}));
   if (!isUuid(body.id)) return NextResponse.json({ error: 'Invalid release id.' }, { status: 400 });

@@ -240,3 +240,15 @@ test('mocked paid checkout creates a pending order and cleans up when Stripe fai
   assert.equal(failDb.tables.order_items.length, 0);
   assert.equal(failDb.tables.orders[0].status, 'cancelled');
 });
+
+test('G1.1 role hardening does not change Beatstore paid-entitlement rules', async () => {
+  const db = fakeDb({ order_items: [paidItem('paid')], orders: [] });
+  const result = await downloadMaster({ db, user: { id: BUYER, role: 'customer' }, itemId: ITEM });
+  assert.equal(result.status, 302);
+  assert.equal(db.tables.orders.length, 0, 'download must not mutate orders');
+  assert.deepEqual(db.storageCalls, [{ bucket: 'beat-masters', op: 'createSignedUrl', path: 'masters/owner.wav', expires: 60 }]);
+
+  const refunded = fakeDb({ order_items: [paidItem('refunded')] });
+  assert.equal((await downloadMaster({ db: refunded, user: { id: BUYER, role: 'owner' }, itemId: ITEM })).status, 404);
+  assert.equal(refunded.storageCalls.length, 0, 'an owner role must not bypass paid-order status');
+});

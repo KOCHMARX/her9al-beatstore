@@ -60,6 +60,51 @@ export function isAllowedOrigin(origin: unknown, input: OriginPolicyInput = {}):
   return allowedOrigins(input).includes(normalized);
 }
 
+function isLoopbackHost(host: unknown): boolean {
+  if (typeof host !== 'string') return false;
+  const value = host.trim().replace(/^\[|\]$/g, '').toLowerCase();
+  return LOOPBACK.has(value);
+}
+
+// CSRF decisions use only explicitly configured deployment origins. RequestHost,
+// X-Forwarded-Host and other caller-controlled inputs can never add an origin.
+// Loopback origins are allowed only for local development and only when they are
+// actually loopback hosts.
+export function csrfAllowedOrigins(input: OriginPolicyInput = {}): string[] {
+  const isProduction = input.isProduction === true;
+  const origins = new Set<string>();
+  const add = (value: unknown) => {
+    const origin = normalizeOrigin(value, isProduction);
+    if (origin) origins.add(origin);
+  };
+
+  add(input.appUrl);
+  add(input.vercelUrl);
+  add(input.vercelBranchUrl);
+
+  if (!isProduction) {
+    const configured = [...origins];
+    const request = normalizeOrigin(input.requestOrigin, false);
+    if (request && (configured.includes(request) || isLoopbackHost(new URL(request).hostname))) add(request);
+    const inferred = inferOrigin(input, false);
+    if (inferred && configured.includes(inferred)) add(inferred);
+    if (inferred && isLoopbackHost(new URL(inferred).hostname)) add(inferred);
+  }
+
+  return [...origins];
+}
+
+export function isAllowedCsrfOrigin(origin: unknown, input: OriginPolicyInput = {}): boolean {
+  if (typeof origin !== 'string' || !origin) return false;
+  let normalized: string | null = null;
+  try {
+    normalized = new URL(origin).origin;
+  } catch {
+    return false;
+  }
+  return csrfAllowedOrigins(input).includes(normalized);
+}
+
 export function preferredAppOrigin(input: OriginPolicyInput = {}): string {
   const isProduction = input.isProduction === true;
   const configured = [input.vercelBranchUrl, input.vercelUrl, input.appUrl]

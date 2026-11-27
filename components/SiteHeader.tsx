@@ -24,6 +24,15 @@ export default function SiteHeader() {
       .catch(() => {});
   }, []);
 
+  const logout = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setUser(null);
+      window.location.assign('/');
+    }
+  }, []);
+
   useEffect(() => {
     loadUser();
     const onProfile = () => loadUser();
@@ -60,7 +69,7 @@ export default function SiteHeader() {
                 <Link href="/distribution/studio"><Disc3 size={15} /> My releases</Link>
                 {['owner', 'admin', 'editor'].includes(user.role || '') && <Link href="/admin"><Shield size={15} /> Admin</Link>}
                 {['owner', 'admin', 'editor'].includes(user.role || '') && <Link href="/admin/distribution"><UploadCloud size={15} /> Distribution queue</Link>}
-                <a href="/api/auth/logout"><LogOut size={15} /> Logout</a>
+                <button type="button" onClick={logout}><LogOut size={15} /> Logout</button>
               </div>
             )}
           </div>

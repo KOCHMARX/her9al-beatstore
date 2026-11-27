@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { currentUser } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
-import { rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { canonicalAdminUploadType, hasImageSignature } from '@/lib/upload-policy';
 import crypto from 'crypto';
 
@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   const u = await currentUser();
   if (!u) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const limited = await rateLimit(req, { action: 'profile-avatar', limit: 20, windowSeconds: 3600, identifier: u.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const form = await req.formData();
   const file = form.get('file') as File | null;

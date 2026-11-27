@@ -3,7 +3,7 @@ import { currentUser } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
 import { clean, cleanUrl } from '@/lib/distribution';
 import { GENRES } from '@/lib/catalog';
-import { rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 
 export const runtime = 'nodejs';
 
@@ -24,7 +24,7 @@ export async function PUT(req: NextRequest) {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const limited = await rateLimit(req, { action: 'distribution-artist-update', limit: 20, windowSeconds: 3600, identifier: user.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const body = await req.json().catch(() => ({}));
   const artistName = clean(body.artist_name, 60);

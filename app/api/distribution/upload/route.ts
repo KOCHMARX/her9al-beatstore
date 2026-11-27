@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { currentUser } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
 import { ART_TYPES, AUDIO_TYPES, LIMITS, canonicalUploadType } from '@/lib/distribution';
-import { rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 
 export const runtime = 'nodejs';
 
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     windowSeconds: 3600,
     identifier: user.id,
   });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const type = canonicalUploadType(kind, body.contentType, body.name);
   const size = Number(body.size || 0);

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { currentUser, isStaff } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
-import { rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { canonicalAdminUploadType } from '@/lib/upload-policy';
 import crypto from 'crypto';
 
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   const u = await currentUser();
   if (!isStaff(u)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const limited = await rateLimit(req, { action: 'admin-media-upload', limit: 120, windowSeconds: 3600, identifier: u.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const form = await req.formData();
   const file = form.get('file') as File | null;

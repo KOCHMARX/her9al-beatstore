@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { currentUser } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
-import { appOrigin, rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { appOrigin, rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { handleCheckout } from '@/lib/beatstore-routes';
 
 export const runtime = 'nodejs';
@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
   const u = await currentUser();
   if (!u) return NextResponse.json({ error: 'login_required' }, { status: 401 });
   const limited = await rateLimit(req, { action: 'checkout-create', limit: 20, windowSeconds: 3600, identifier: u.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const body = await req.json().catch(() => ({}));
   const result = await handleCheckout({

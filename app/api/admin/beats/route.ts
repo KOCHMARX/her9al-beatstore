@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { currentUser, isStaff } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
-import { isUuid, rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { isUuid, rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { clean, cleanUrl } from '@/lib/distribution';
 import { publishedBeatRejection } from '@/lib/beatstore-policy';
 import { enteredPriceCents } from '@/lib/beatstore-routes';
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
   const u = await currentUser();
   if (!isStaff(u)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const limited = await rateLimit(req, { action: 'admin-beat-write', limit: 120, windowSeconds: 3600, identifier: u.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
   const b = await req.json().catch(() => ({}));
   const title = clean(b.title, 160);
   if (!title) return NextResponse.json({ error: 'title required' }, { status: 400 });
@@ -81,7 +81,7 @@ export async function PATCH(req: NextRequest) {
   const u = await currentUser();
   if (!isStaff(u)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const limited = await rateLimit(req, { action: 'admin-beat-write', limit: 120, windowSeconds: 3600, identifier: u.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const b = await req.json().catch(() => ({}));
   if (!isUuid(b.id)) return NextResponse.json({ error: 'invalid id' }, { status: 400 });
@@ -118,7 +118,7 @@ export async function DELETE(req: NextRequest) {
   const u = await currentUser();
   if (!isStaff(u)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const limited = await rateLimit(req, { action: 'admin-beat-write', limit: 120, windowSeconds: 3600, identifier: u.id });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
   const id = req.nextUrl.searchParams.get('id');
   if (!isUuid(id)) return NextResponse.json({ error: 'invalid id' }, { status: 400 });
   const db = adminDb();

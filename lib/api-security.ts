@@ -1,7 +1,15 @@
-import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/db';
-import { allowedOrigins, preferredAppOrigin } from './origin-policy';
+import { isAllowedCsrfOrigin, preferredAppOrigin } from './origin-policy';
+import {
+  consumeRateLimit,
+  trustedRequestIp,
+  type RateLimitBackend,
+  type RateLimitResult,
+} from './rate-limit-policy';
+
+export type { RateLimitBackend, RateLimitInput, RateLimitResult } from './rate-limit-policy';
+export { consumeRateLimit, trustedRequestIp } from './rate-limit-policy';
 
 type RateLimitOptions = {
   action: string;
@@ -10,72 +18,23 @@ type RateLimitOptions = {
   identifier?: string;
 };
 
-type MemoryWindow = { count: number; resetAt: number };
-
-const memoryWindows = new Map<string, MemoryWindow>();
-let databaseLimiterAvailable: boolean | null = null;
-
-function requestIp(req: NextRequest) {
-  const forwarded =
-    req.headers.get('x-vercel-forwarded-for') ||
-    req.headers.get('x-forwarded-for') ||
-    req.headers.get('x-real-ip') ||
-    '';
-  return forwarded.split(',')[0]?.trim().slice(0, 64) || 'unknown';
+function defaultBackend(): RateLimitBackend {
+  return {
+    rpc: async (name, args) => {
+      const db = adminDb();
+      return await db.rpc(name, args) as { data: unknown; error?: { code?: string } | null };
+    },
+  };
 }
 
-function rateLimitKey(req: NextRequest, action: string, identifier = '') {
-  return crypto
-    .createHash('sha256')
-    .update(`${action}|${requestIp(req)}|${identifier.trim().toLowerCase().slice(0, 200)}`)
-    .digest('hex');
-}
-
-function consumeMemoryWindow(key: string, limit: number, windowSeconds: number) {
-  const now = Date.now();
-  const existing = memoryWindows.get(key);
-  const entry = !existing || existing.resetAt <= now
-    ? { count: 1, resetAt: now + windowSeconds * 1000 }
-    : { ...existing, count: existing.count + 1 };
-  memoryWindows.set(key, entry);
-
-  if (memoryWindows.size > 5_000) {
-    for (const [candidate, value] of memoryWindows) {
-      if (value.resetAt <= now) memoryWindows.delete(candidate);
-    }
-  }
-
-  return { allowed: entry.count <= limit, retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
-}
-
-export async function rateLimit(req: NextRequest, options: RateLimitOptions) {
-  const action = options.action.replace(/[^a-z0-9_-]/gi, '').slice(0, 60);
-  const limit = Math.max(1, Math.min(10_000, Math.floor(options.limit)));
-  const windowSeconds = Math.max(1, Math.min(86_400, Math.floor(options.windowSeconds)));
-  const keyHash = rateLimitKey(req, action, options.identifier);
-
-  if (databaseLimiterAvailable !== false) {
-    try {
-      const { data, error } = await adminDb().rpc('consume_rate_limit', {
-        p_key_hash: keyHash,
-        p_action: action,
-        p_window_seconds: windowSeconds,
-        p_max_hits: limit,
-      });
-      if (!error && typeof data === 'boolean') {
-        databaseLimiterAvailable = true;
-        return { allowed: data, retryAfter: windowSeconds, distributed: true };
-      }
-      databaseLimiterAvailable = false;
-      if (error?.code && !['PGRST202', '42883'].includes(error.code)) {
-        console.warn('HER9AL RATE LIMITER FALLBACK', { code: error.code });
-      }
-    } catch {
-      databaseLimiterAvailable = false;
-    }
-  }
-
-  return { ...consumeMemoryWindow(`${action}:${keyHash}`, limit, windowSeconds), distributed: false };
+export async function rateLimit(req: NextRequest, options: RateLimitOptions): Promise<RateLimitResult> {
+  return consumeRateLimit({
+    action: options.action,
+    limit: options.limit,
+    windowSeconds: options.windowSeconds,
+    ip: trustedRequestIp(req),
+    identifier: options.identifier,
+  }, defaultBackend());
 }
 
 export function rateLimitResponse(retryAfter: number) {
@@ -83,6 +42,21 @@ export function rateLimitResponse(retryAfter: number) {
     { error: 'Too many requests. Please try again later.' },
     { status: 429, headers: { 'Retry-After': String(Math.max(1, Math.ceil(retryAfter))) } },
   );
+}
+
+export function rateLimitUnavailableResponse(retryAfter: number) {
+  return NextResponse.json(
+    { error: 'This service is temporarily unavailable. Please try again later.' },
+    { status: 503, headers: { 'Retry-After': String(Math.max(1, Math.ceil(retryAfter))) } },
+  );
+}
+
+// A denied request is either a real rate limit (429) or a shared-backend outage
+// (503). Both fail closed; the status tells the client which retry to expect.
+export function rateLimitDeniedResponse(result: RateLimitResult) {
+  return result.unavailable
+    ? rateLimitUnavailableResponse(result.retryAfter)
+    : rateLimitResponse(result.retryAfter);
 }
 
 function originPolicy(req: NextRequest) {
@@ -97,8 +71,11 @@ function originPolicy(req: NextRequest) {
   };
 }
 
-// SameSite cookies already block most cross-site writes. This also rejects explicit
-// cross-site requests and origins outside the app's own/Vercel deployment allowlist.
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+// SameSite cookies block most cross-site writes. This additionally enforces an
+// explicit configured-origin allowlist and requires an Origin or browser-provided
+// same-origin fetch metadata on state-changing requests.
 export function rejectCrossSite(req: NextRequest) {
   const fetchSite = req.headers.get('sec-fetch-site');
   if (fetchSite === 'cross-site') {
@@ -106,12 +83,20 @@ export function rejectCrossSite(req: NextRequest) {
   }
 
   const origin = req.headers.get('origin');
-  if (!origin) return null;
-  try {
-    const received = new URL(origin).origin;
-    if (allowedOrigins(originPolicy(req)).includes(received)) return null;
-  } catch {}
-  return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
+  const policy = originPolicy(req);
+
+  if (origin) {
+    return isAllowedCsrfOrigin(origin, policy)
+      ? null
+      : NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
+  }
+
+  if (UNSAFE_METHODS.has(req.method.toUpperCase())) {
+    if (fetchSite === 'same-origin' || fetchSite === 'same-site') return null;
+    return NextResponse.json({ error: 'Missing request origin.' }, { status: 403 });
+  }
+
+  return null;
 }
 
 export function appOrigin(req: NextRequest) {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { currentUser } from '@/lib/current-user';
 import { adminDb } from '@/lib/db';
-import { rateLimit, rateLimitResponse, rejectCrossSite } from '@/lib/api-security';
+import { rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
 import { claimFreeLicense } from '@/lib/beatstore-routes';
 
 export const runtime = 'nodejs';
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   const limited = await rateLimit(req, {
     action: 'library-claim-free', limit: 30, windowSeconds: 3600, identifier: user.id,
   });
-  if (!limited.allowed) return rateLimitResponse(limited.retryAfter);
+  if (!limited.allowed) return rateLimitDeniedResponse(limited);
 
   const body = await req.json().catch(() => ({}));
   const result = await claimFreeLicense({ db: adminDb(), user, body });

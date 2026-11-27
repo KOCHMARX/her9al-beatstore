@@ -1,0 +1,108 @@
+# HER9AL Distribution implementation progress (v2 authorization)
+
+This is the live resume record for the v2 software-development authorization. It is intentionally kept outside `docs/her9al-g0/`; the ten G0 reports remain uncommitted and read-only.
+
+## 0. Baseline and resume state
+
+| Item | Value |
+|---|---|
+| Baseline branch | `feature/distribution-room` |
+| Baseline HEAD | `5617d18f96b7333e2e3a17f509b3608232c5a62b` (`fix: keep stale reasons out of release audit notes`) |
+| Baseline Git status | `## feature/distribution-room`; `?? docs/` only; no tracked or staged changes |
+| Local branches | `checkpoint/restored-no-dj c90bec5`; `distribution-preview ca865df` (behind origin by 1); `feature/distribution-room 5617d18`; `main 917f506` |
+| Remote | `https://github.com/KOCHMARX/her9al-beatstore.git` (no fetch/push/merge/deletion performed) |
+| Hooks | No active Git hooks; `core.hooksPath` empty |
+| Environment files in repository | `.env.example` only; no `.env*` value was read, printed, copied, or stored |
+| G0 SHA-256 backup | `C:\Users\user\Documents\HER9AL-G0-Backups\g0-20261127-043619` with `_SHA256_MANIFEST.txt`; `BACKUP_VERIFIED_MISMATCHES=0` at creation |
+| Isolated test copy | `C:\Users\user\AppData\Local\Temp\opencode\her9al-v2-baseline-20261127-043917` (excluding `.git`, `.vercel`, `.next`, `.env*`; `ENV_FILES=0`, `VERCEL_DIRS=0`) |
+| Finding-ID confirmation | All 26 IDs confirmed in `02-security.md`: `2.1–2.7`, `3.1–3.11`, `3A.1–3A.8`; no missing, duplicate, or renamed ID; descriptions match `00-summary.md` §2B |
+
+## 1. Conflicts handled
+
+| Conflict | Handling |
+|---|---|
+| `00-summary.md` §6.7 says no commits; v2 master authorization explicitly supersedes the NO COMMITS rule and permits local commits on `feature/distribution-room`. | v2 governs commits. To retain the addendum safeguard, a patch including new files and its SHA-256 is also written to a new folder outside the repository after each increment. No push, force-push, merge, branch deletion, history rewrite, `reset --hard`, `clean`, stash, or destructive checkout/restore is used. |
+| §6.7 names findings `3.4` and `3.9` out of scope; v2 says cover all findings. | Stricter external gates govern: `3.4` (lawyer-reviewed legal/process documents) and `3.9` (real royalty/payout results) remain `BLOCKED` for real acceptance. Inert, non-live mechanics and tests may be added, but no real split, rate, tax position, payout, filing, or legal claim is asserted. |
+| v2 allows dependency installs from the configured registry when necessary; §6.7 forbids new/updated dependencies. | Stricter rule governs: no dependency is added, removed, upgraded, or downgraded without fresh approval. No install is performed. |
+| G0 proposed G1.1–G1.4 only; v2 authorizes G1.1–G1.6. | v2 governs scope. G1.5/G1.6 are additive, inert, server-flag-gated, and fail closed; they do not claim provider delivery, DSP agreements, real royalties, or payouts. |
+| §6.7 says no database may receive a migration; v2 allows additive-only migrations on a new disposable local DB. | Stricter rule governs: no migration is applied to any database. New session/bootstrap/token paths fail closed when their additive objects are absent; deployment is not authorized. DB-dependent proofs (RLS, atomicity, concurrency, constraints) are `IMPLEMENTED — NOT VERIFIED`, never `FIXED`. Mocks do not prove database behaviour. |
+| §6.7 says no code should break the current schema before its migration; G1.1 requires server-side session revocation tables. | No migration was applied and no deployment is authorized. The new `dist_sessions` lookup rejects tokens closed if the table is absent rather than granting access; full runtime acceptance is deferred to the separately approved G2 migration gate. |
+
+## 2. Environment/service preflight
+
+Inspected in the isolated copy before any test or build:
+
+- `package.json` scripts: `dev`, `build`, `start`, `test`, `test:smoke`; no root `preinstall`, `install`, or `postinstall` hook. A lockfile-only transitive package named `napi-postinstall` is present; no install command was run.
+- `npm test`: Node built-in test runner with TypeScript stripping; tests use in-memory `tests/fake-db.ts`; no `.env*`, no `.vercel`, no remote database, no Stripe live mode, no storage, and no provider call. **RUN**.
+- `npx tsc --noEmit` and `npx eslint .`: local compiler/linter only, no service loading. **RUN**.
+- `npm run build`: Next.js production build. All DB-backed pages are `force-dynamic`; no `.env*` was present, and DB/Stripe/distributor variables were explicitly cleared in the shell process only. No secret value was printed or stored. **RUN** (no external service contacted).
+- `npm run test:smoke`: starts a local `next start` server on `127.0.0.1` with empty DB variables and fake non-secret auth/OAuth/webhook values; it checks local pages/APIs and rejects invalid OAuth/webhook requests. No external service is required. **RUN**.
+
+## 3. Baseline verification results
+
+| Check | Result |
+|---|---|
+| `npm test` | PASS — 44 tests, 44 pass, 0 fail, 0 skipped, 2719.108 ms |
+| `npx tsc --noEmit` | PASS — exit 0 |
+| `npx eslint .` | PASS — exit 0 |
+| `npm run build` | PASS — exit 0; 40 static/dynamic routes; two pre-existing `autoprefixer` warnings for `end` value in `app/globals.css` |
+| `npm run test:smoke` | PASS — 10 pages, protected APIs, OAuth state, CSRF, webhook, headers |
+| Beatstore 44-test baseline | PASS and preserved before changes |
+| Design-token guard | PASS (`tests/design-policy.test.ts`) |
+
+## 3A. G1.1 verification results
+
+| Check | Result |
+|---|---|
+| `npm test` | PASS — 64 tests, 64 pass, 0 fail, 0 skipped (baseline 44 preserved) |
+| `npx tsc --noEmit` | PASS — exit 0 |
+| `npx eslint .` | PASS — exit 0 |
+| `npm run build` | PASS — exit 0; 45 static/dynamic routes; 0 warnings after replacing the two pre-existing `end` values with `flex-end` in `app/globals.css` |
+| `npm run test:smoke` | PASS — “Integration smoke passed: 10 pages, protected APIs, OAuth state, CSRF, webhook, and headers.” |
+| Beatstore regression | PASS — new `tests/beatstore-routes.test.ts` case proves an owner role cannot bypass paid/refunded entitlement rules; all prior Beatstore tests pass |
+| Named G1.1 tests | PASS — `tests/role-policy.test.ts`, `tests/db-policy.test.ts`, `tests/api-security.test.ts`, `tests/api-contracts.test.ts`, `tests/security.test.ts`, `tests/oauth.test.ts` |
+| DB-dependent proof | `IMPLEMENTED — NOT VERIFIED` — `supabase/v13_g11_security.sql` is an unapplied draft; no migration ran on any database |
+| Generated build artefact | `next-env.d.ts` was restored byte-for-byte after `next build`; it is not part of the G1.1 patch |
+
+## 4. Status vocabulary
+
+Only these statuses are used: `FIXED — IMPLEMENTED AND VERIFIED`, `IMPLEMENTED — NOT VERIFIED`, `BLOCKED`, `NOT IMPLEMENTED`. A finding is never `FIXED` until its named regression test is executed and passes locally. A mock does not prove database behavior.
+
+## 5. Finding plan and current status
+
+| Finding | Increment | Planned work | Current status |
+|---|---|---|---|
+| 2.1 | G1.1 | Central role-transition policy; deny admin demotion of owner; last-owner invariant; role audit hook | `IMPLEMENTED — NOT VERIFIED` — `tests/role-policy.test.ts` passes; DB audit/write atomicity not verified |
+| 2.2 | G1.1 | One-time owner bootstrap keyed by immutable provider identity; never re-promote on ordinary OAuth login | `IMPLEMENTED — NOT VERIFIED` — `tests/db-policy.test.ts` passes on fake DB; real ledger not applied |
+| 2.3 | G1.1 | Fail-closed shared rate limiter for privileged actions; bounded retry; trust only platform forwarding headers | `IMPLEMENTED — NOT VERIFIED` — `tests/api-security.test.ts` passes; exact-environment distributed RPC not verified |
+| 2.4 | G1.3 | Verify actual upload bytes, canonical MIME/size, asset registry gate before submit | `NOT IMPLEMENTED` |
+| 2.5 | G1.3 | Magic-byte validation for artist images before public upload | `NOT IMPLEMENTED` |
+| 2.6 | G1.1 | Explicit-origin CSRF allowlist; hostile Host cannot add an origin; reject missing Origin on unsafe methods without `Sec-Fetch-Site` | `IMPLEMENTED — NOT VERIFIED` — `tests/api-contracts.test.ts` passes; live Host/forwarded-header behaviour not verified |
+| 2.7 | G1.4 | Insert-first webhook event ledger; replay-safe effect; refund/expired handling | `NOT IMPLEMENTED` |
+| 3.1 | G1.1 | Email verification/reset token policy; no session before verification | `IMPLEMENTED — NOT VERIFIED` — token-policy tests pass; real token rows/email delivery not verified |
+| 3.2 | G1.1 | MFA/step-up policy hook for owner/admin/payout actions | `IMPLEMENTED — NOT VERIFIED` — policy tests pass; real MFA factor storage not verified |
+| 3.3 / 3A.2 | G1.1 | Session version/revocation policy; logout/role change invalidates old token | `IMPLEMENTED — NOT VERIFIED` — fake-DB revocation test passes; real session table not applied |
+| 3.4 | External | Legal/process documents and counsel sign-off | `BLOCKED` — lawyer required; conflict recorded |
+| 3.5 | G1.3 | Rights-evidence mechanics; checkbox alone never authorizes submit; legal wording remains blocked | `IMPLEMENTED — NOT VERIFIED` for mechanics only; legal acceptance `BLOCKED` |
+| 3.6 / 3A.3 | G1.4 | Refund/expired webhook policy; paid entitlement revoked from refunded order | `NOT IMPLEMENTED` |
+| 3.7 | G1.4 | Global exclusive-license conflict check plus additive DB constraint design | `NOT IMPLEMENTED` |
+| 3.8 | G1.3 | ISRC format/checksum capture and submit guard | `NOT IMPLEMENTED` |
+| 3.9 | G1.6 | Integer-minor-unit royalty mechanics and HYPOTHETICAL reconciliation only | `BLOCKED` for real results; inert mechanics `NOT IMPLEMENTED` |
+| 3.10 | G1.4 | Insert-first free-claim idempotency plus additive DB constraint design | `NOT IMPLEMENTED` |
+| 3.11 / 3A.4 | G1.2 | Atomic status+event helper; audit failure aborts status change; append-only trigger design | `NOT IMPLEMENTED` |
+| 3A.1 | G1.3 | Public bucket MIME allowlist declarations in additive draft SQL (not applied) | `NOT IMPLEMENTED` |
+| 3A.5 | G1.1 | Generic public beat-detail error response | `FIXED — IMPLEMENTED AND VERIFIED` — `tests/api-contracts.test.ts` passes; no DB dependency |
+| 3A.6 | G1.1 | POST-only logout with CSRF; session `Cache-Control: no-store`; OAuth PKCE policy | `IMPLEMENTED — NOT VERIFIED` — local route/PKCE tests pass; live provider PKCE support and cookie behaviour not verified |
+| 3A.7 | G1.4 | Stripe helper/idempotency-key coverage without changing dependencies | `NOT IMPLEMENTED` |
+| 3A.8 | G1.2 | Storage policy design/probe definitions only; live application deferred | `IMPLEMENTED — NOT VERIFIED` for design only; live state `BLOCKED` |
+
+## 6. Work log
+
+- 2026-11-27: Section 2 baseline verified against Git; all ten G0 reports read; 26 finding IDs confirmed; conflicts recorded above.
+- 2026-11-27: Isolated copy created; environment/service preflight completed; baseline tests, typecheck, lint, build, and smoke all PASS.
+- 2026-11-27: G1.1 implemented with failing-first named regressions: owner role protection, one-time provider-keyed bootstrap, fail-closed shared rate limiting with 503 on backend outage, explicit CSRF origins, hashed expiring verification/reset tokens, TOTP step-up, server session revocation, POST-only logout, no-store session response, OAuth PKCE, and generic beat-detail errors. Beatstore paid-entitlement preservation test added and passing.
+- 2026-11-27: Additive draft `supabase/v13_g11_security.sql` written but NOT APPLIED. No dependency, env, remote setting, storage, or database change was made.
+
+## 7. Resume point
+
+G1.1 is complete locally. Next task: save the outside-repo G1.1 patch with SHA-256, stage only the explicit G1.1 paths, inspect the staged diff, and make one local commit on `feature/distribution-room`. Then continue with G1.2 (atomic status + append-only audit design, storage policy documentation/probes, status-machine names). Do not stage or commit the pre-existing G0 reports under `docs/her9al-g0/`.

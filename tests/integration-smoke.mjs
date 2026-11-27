@@ -86,7 +86,7 @@ try {
   for (const route of ['/api/checkout', '/api/distribution/upload', '/api/library/claim-free', '/api/admin/licenses']) {
     const response = await fetch(`${origin}${route}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
       body: '{}',
       redirect: 'manual',
     });

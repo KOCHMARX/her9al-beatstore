@@ -1,4 +1,11 @@
-import { createSessionToken, stateMatches, type Her9alUser } from './auth-session.ts';
+import {
+  createSessionToken,
+  pkceMatches,
+  stateMatches,
+  type Her9alUser,
+} from './auth-session.ts';
+
+export { makePkceVerifier, pkceChallenge, pkceMatches } from './auth-session.ts';
 import { oauthRedirectOrigin, type OriginPolicyInput } from './origin-policy.ts';
 
 export type OAuthProvider = 'google' | 'discord';
@@ -43,6 +50,14 @@ export function logMissingOAuthEnv(provider: OAuthProvider, missing: string[]) {
 
 export function oauthStateCookie(provider: OAuthProvider): string {
   return `her9al_${provider}_state`;
+}
+
+export function oauthPkceCookie(provider: OAuthProvider): string {
+  return `her9al_${provider}_pkce`;
+}
+
+export function oauthPkceChallengeCookie(provider: OAuthProvider): string {
+  return `her9al_${provider}_pkce_challenge`;
 }
 
 export function oauthErrorPath(provider: OAuthProvider, reason: string): string {
@@ -104,12 +119,14 @@ export async function completeOAuthFlow(input: {
   code: string | null;
   state: string | null;
   savedState: string | null | undefined;
+  savedCodeVerifier?: string | null;
+  savedCodeChallenge?: string | null;
   providerError?: string | null;
   redirectUri: string | null;
   env?: OAuthEnv;
   fetchImpl?: typeof fetch;
   upsertUser: (profile: OAuthProfile) => Promise<OAuthAppUser>;
-  createSession?: (user: Her9alUser) => string;
+  createSession?: (user: Her9alUser) => string | Promise<string>;
 }): Promise<OAuthCallbackOutcome> {
   const provider = input.provider;
   const env = input.env ?? process.env;
@@ -129,6 +146,7 @@ export async function completeOAuthFlow(input: {
     return fail('not_configured');
   }
   if (!input.code || !stateMatches(input.savedState, input.state)) return fail('state');
+  if (!pkceMatches(input.savedCodeVerifier, input.savedCodeChallenge)) return fail('pkce');
   if (!input.redirectUri) return fail('origin');
 
   const clientId = (env[`${provider.toUpperCase()}_CLIENT_ID`] || '').trim();
@@ -147,6 +165,7 @@ export async function completeOAuthFlow(input: {
         client_secret: clientSecret,
         redirect_uri: input.redirectUri,
         grant_type: 'authorization_code',
+        code_verifier: input.savedCodeVerifier || '',
       }
     : {
         client_id: clientId,
@@ -154,6 +173,7 @@ export async function completeOAuthFlow(input: {
         grant_type: 'authorization_code',
         code: input.code,
         redirect_uri: input.redirectUri,
+        code_verifier: input.savedCodeVerifier || '',
       });
 
   let tokenRes: Response;
@@ -186,7 +206,8 @@ export async function completeOAuthFlow(input: {
   if (!profileRes.ok) return fail('profile');
   const profile = await profileRes.json().catch(() => null) as Record<string, unknown> | null;
   if (!profile) return fail('profile');
-  // Owner role is assigned by email match, so both providers must confirm the address.
+  // Both providers must confirm the address before the one-time owner bootstrap
+  // is even considered; ordinary logins never derive a role from email.
   if (profile.email_verified !== true && (isGoogle || profile.verified !== true)) return fail('email_unverified');
 
   const providerUserId = String(isGoogle ? profile.sub : profile.id || '');
@@ -208,7 +229,7 @@ export async function completeOAuthFlow(input: {
       name: appUser.display_name,
       avatar: appUser.avatar_url,
     };
-    const token = (input.createSession ?? createSessionToken)(user);
+    const token = await (input.createSession ?? createSessionToken)(user);
     return { kind: 'session', token, stateCookie };
   } catch (error) {
     console.error(`HER9AL ${provider.toUpperCase()} OAUTH SESSION ERROR:`, error);

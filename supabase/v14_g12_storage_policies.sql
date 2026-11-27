@@ -1,4 +1,6 @@
--- HER9AL V14 — G1.2 least-privilege storage object policies. ADDITIVE ONLY.
+-- HER9AL V14 — G1.2 least-privilege storage object policies. DRAFT / NOT APPLIED.
+-- NON-DESTRUCTIVE DESIGN DRAFT: not strictly new-object-only; it declares policies
+-- on the existing storage.objects table and never changes bucket settings.
 -- DRAFT / NOT APPLIED. This file does not create or change buckets, and it must
 -- not be run against Production. Bucket flags already declared in schema.sql and
 -- v10_distribution.sql are left exactly as they are.

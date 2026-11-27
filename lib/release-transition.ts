@@ -2,6 +2,7 @@ import { isAuthoritativeTransition } from './status-machine.ts';
 
 export const RELEASE_TRANSITION_RPC = 'apply_release_status_transition';
 export const RELEASE_CREATE_RPC = 'create_release_with_audit';
+export const RELEASE_SAVE_RPC = 'save_release_content';
 
 type RpcDb = {
   rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data?: any; error?: any }>;
@@ -68,6 +69,50 @@ export async function applyReleaseTransition(
     p_from_status: input.fromStatus,
     p_to_status: input.toStatus,
     p_note: noteText(input.note),
+    p_patch: patch,
+  });
+  return error ? rpcFailure(error) : rpcSuccess(data);
+}
+
+const CONTENT_SAVE_STATUSES = new Set(['draft', 'changes_requested']);
+const CONTENT_SAVE_KEYS = new Set([
+  'title', 'release_type', 'featured_artists', 'genre', 'language', 'explicit',
+  'release_date', 'label', 'copyright_line', 'cover_path', 'cover_url', 'tracks',
+  'platforms', 'rights_confirmed', 'updated_at',
+]);
+
+// A changes_requested release is editable, but returning it to Draft is not a
+// legal review transition. Content saves therefore keep the current status and
+// write an audit event through one server-owned RPC.
+export async function saveReleaseContent(
+  db: RpcDb,
+  input: {
+    releaseId: unknown;
+    actorId: unknown;
+    fromStatus: unknown;
+    patch?: unknown;
+  },
+): Promise<TransitionResult> {
+  if (!UUID.test(String(input.releaseId ?? '')) || !UUID.test(String(input.actorId ?? ''))) {
+    return { ok: false, status: 400, message: 'Invalid release request.' };
+  }
+  if (!CONTENT_SAVE_STATUSES.has(String(input.fromStatus))) {
+    return { ok: false, status: 409, message: 'This release cannot be saved in its current status.' };
+  }
+  const patch = input.patch && typeof input.patch === 'object' && !Array.isArray(input.patch)
+    ? input.patch as Record<string, unknown>
+    : null;
+  if (!patch || 'status' in patch) {
+    return { ok: false, status: 400, message: 'A content save cannot change release status.' };
+  }
+  if (Object.keys(patch).some(key => !CONTENT_SAVE_KEYS.has(key))) {
+    return { ok: false, status: 400, message: 'Unsupported content save field.' };
+  }
+
+  const { data, error } = await db.rpc(RELEASE_SAVE_RPC, {
+    p_release_id: input.releaseId,
+    p_actor_id: input.actorId,
+    p_expected_status: input.fromStatus,
     p_patch: patch,
   });
   return error ? rpcFailure(error) : rpcSuccess(data);

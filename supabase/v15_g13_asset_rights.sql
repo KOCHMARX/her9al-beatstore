@@ -1,5 +1,6 @@
 -- HER9AL V15 — G1.3 verified asset registry, rights evidence and ISRC draft.
--- ADDITIVE DRAFT / NOT APPLIED. This file must not be run against Production or
+-- NON-DESTRUCTIVE DESIGN DRAFT / NOT APPLIED: not strictly new-object-only.
+-- This file must not be run against Production or
 -- any existing project. No migration was applied during G1.3.
 
 -- Structural ISRC validation only. Allocation is NOT inferred from a two-letter

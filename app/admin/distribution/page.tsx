@@ -5,18 +5,38 @@ import { useEffect, useState } from 'react';
 import { STATUS_LABEL } from '@/lib/distribution';
 import { allowedAdminStatuses } from '@/lib/release-workflow';
 
+type RightsClaim = {
+  id: string;
+  user_id: string;
+  kind: string;
+  state: string;
+  reason?: string | null;
+  evidence_path: string;
+  sha256: string;
+  decided_by?: string | null;
+};
+
 export default function AdminDistribution() {
   const [items, setItems] = useState<any[]>([]);
+  const [claims, setClaims] = useState<RightsClaim[]>([]);
+  const [claimReasons, setClaimReasons] = useState<Record<string, string>>({});
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [msg, setMsg] = useState('');
+  const [rightsMsg, setRightsMsg] = useState('');
   const [viewerRole, setViewerRole] = useState('');
 
   const load = () => fetch('/api/admin/releases', { cache: 'no-store' }).then(async r => {
     if (r.status === 401 || r.status === 403) { location.href = '/login'; return { releases: [] }; }
     return r.json();
   }).then(j => { setItems(j.releases || []); setViewerRole(j.viewerRole || ''); setReady(true); }).catch(() => { setLoadError(true); setReady(true); });
-  useEffect(() => { load(); }, []);
+
+  const loadRights = () => fetch('/api/admin/distribution/rights', { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : { claims: [] })
+    .then(j => setClaims(Array.isArray(j.claims) ? j.claims : []))
+    .catch(() => setClaims([]));
+
+  useEffect(() => { load(); loadRights(); }, []);
 
   const edit = (id: string, patch: any) => setItems(s => s.map(r => r.id === id ? { ...r, ...patch } : r));
   const save = async (r: any) => {
@@ -29,6 +49,27 @@ export default function AdminDistribution() {
       body: JSON.stringify({ id: r.id, status: r.status, admin_note: r.admin_note, reject_reason: r.reject_reason, private_note: r.private_note, upc: r.upc, store_links: r.store_links, delivery_confirmed: deliveryStatus }) });
     const j = await res.json().catch(() => ({}));
     setMsg(res.ok ? 'Saved.' : j.error || 'Error.');
+  };
+
+  const decideClaim = async (input: {
+    claimId: string;
+    decision: 'verified' | 'needs_info' | 'rejected';
+  }) => {
+    const { claimId, decision } = input;
+    const reason = String(claimReasons[claimId] || '').trim();
+    if (decision !== 'verified' && !reason) {
+      setRightsMsg('A decision reason is required for needs_info and rejected.');
+      return;
+    }
+    setRightsMsg('Recording decision…');
+    const res = await fetch('/api/admin/distribution/rights', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ claimId, decision, reason }),
+    });
+    const j = await res.json().catch(() => ({}));
+    setRightsMsg(res.ok ? `Rights evidence ${j.state || 'updated'}.` : j.error || 'Error.');
+    if (res.ok) loadRights();
   };
 
   return (
@@ -71,6 +112,35 @@ export default function AdminDistribution() {
             );
           })}
           {ready && !loadError && !items.length && <div className="empty-state">No submissions yet.</div>}
+        </div>
+      </section>
+
+      <section className="section page">
+        <div className="section-head"><div><span>RIGHTS EVIDENCE</span><h2>Verify submitted proof.</h2>
+          <p className="subcopy">This is an internal evidence workflow only. Legal acceptance remains blocked pending counsel review; a verified file is not a legal conclusion.</p></div></div>
+        {rightsMsg && <div className="dist-ok" role="status">{rightsMsg}</div>}
+        <div className="library-list">
+          {claims.length === 0 && <div className="empty-state">No rights evidence claims are waiting for a decision.</div>}
+          {claims.map((claim: RightsClaim) => {
+            const open = claim.state === 'submitted' || claim.state === 'needs_info';
+            return (
+              <article className="panel dist-admin" key={claim.id}>
+                <div><h3>{claim.kind} evidence</h3>
+                  <p>State: {claim.state} · SHA-256: <code>{claim.sha256}</code></p>
+                  <p>Private file path: <code>{claim.evidence_path}</code></p>
+                  {claim.reason && <p>Last reason: {claim.reason}</p>}
+                </div>
+                {open && <div className="form-grid">
+                  <label>Decision reason<input value={claimReasons[claim.id] || ''} onChange={e => setClaimReasons(s => ({ ...s, [claim.id]: e.target.value }))} /></label>
+                  <div className="cta">
+                    <button className="primary small" onClick={() => decideClaim({ claimId: claim.id, decision: 'verified' })}>Verify evidence</button>
+                    <button className="secondary small" onClick={() => decideClaim({ claimId: claim.id, decision: 'needs_info' })}>Request more info</button>
+                    <button className="secondary small" onClick={() => decideClaim({ claimId: claim.id, decision: 'rejected' })}>Reject evidence</button>
+                  </div>
+                </div>}
+              </article>
+            );
+          })}
         </div>
       </section>
     </main>

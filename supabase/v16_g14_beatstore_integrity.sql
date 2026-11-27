@@ -1,4 +1,6 @@
--- HER9AL V16 — G1.4 Beatstore webhook/event integrity. ADDITIVE ONLY.
+-- HER9AL V16 — G1.4 Beatstore webhook/event integrity. DRAFT / NOT APPLIED.
+-- NON-DESTRUCTIVE DESIGN DRAFT: not strictly new-object-only; it declares policies
+-- and replaces its own event-claim functions. No row is rewritten here.
 -- DRAFT / NOT APPLIED. No migration was run, no existing row is rewritten, and no
 -- table/column is dropped, renamed or repurposed. Intended only for a separately
 -- approved isolated Preview/Staging project with synthetic data.

@@ -88,7 +88,7 @@ test('review UI and artist edit gates follow the exact review machine', () => {
 
 test('the unapplied migration carries the same transitions and DB guards', () => {
   const sql = readFileSync('supabase/v14_g12_workflow.sql', 'utf8');
-  assert.match(sql, /ADDITIVE ONLY[\s\S]*NOT APPLIED/);
+  assert.match(sql, /NON-DESTRUCTIVE DESIGN DRAFT[\s\S]*NOT APPLIED/);
   assert.match(sql, /submitted'\s*,\s*'in_review/);
   assert.match(sql, /in_review'\s*,\s*'changes_requested/);
   assert.match(sql, /approved'\s*,\s*'delivered/);

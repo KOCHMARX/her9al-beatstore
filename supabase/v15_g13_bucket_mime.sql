@@ -1,4 +1,6 @@
--- HER9AL V15 — G1.3 public bucket MIME declarations. ADDITIVE DRAFT / NOT APPLIED.
+-- HER9AL V15 — G1.3 public bucket MIME declarations. DRAFT / NOT APPLIED.
+-- NON-DESTRUCTIVE DESIGN DRAFT: not strictly new-object-only; it updates existing
+-- storage.buckets metadata rows. No object, policy or live setting was changed here.
 -- This file is design evidence only. It must not be run against Production or any
 -- existing project. It declares explicit allowed MIME types and size limits for
 -- every public bucket; server routes independently verify canonical MIME and bytes.

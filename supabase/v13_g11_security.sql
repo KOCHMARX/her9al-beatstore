@@ -1,4 +1,6 @@
--- HER9AL V13 — G1.1 security controls. ADDITIVE ONLY. DRAFT / NOT APPLIED.
+-- HER9AL V13 — G1.1 security controls. DRAFT / NOT APPLIED.
+-- NON-DESTRUCTIVE DESIGN DRAFT: not strictly new-object-only; it adds columns to
+-- existing objects and declares policies/functions. No row is rewritten here.
 -- No row is rewritten. No existing table is dropped, renamed, or repurposed.
 -- Apply only under a separately approved Staging/Production migration gate.
 

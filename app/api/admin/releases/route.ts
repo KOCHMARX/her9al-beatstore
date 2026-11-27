@@ -4,7 +4,7 @@ import { adminDb } from '@/lib/db';
 import { ADMIN_REVIEW_STATUSES, DELIVERY_STATUSES, STATUS_LABEL, clean, cleanUrl, Track } from '@/lib/distribution';
 import { buildDeliveryPackage } from '@/lib/distributor';
 import { isUuid, rateLimit, rateLimitDeniedResponse, rejectCrossSite } from '@/lib/api-security';
-import { allowedAdminStatuses, artistVisibleAuditNote, canAdminDeliver, reviewReason } from '@/lib/release-workflow';
+import { allowedAdminStatuses, artistVisibleAuditNote, canAdminDeliver, hasLiveStoreEvidence, reviewReason } from '@/lib/release-workflow';
 import { applyReleaseTransition } from '@/lib/release-transition';
 import { DELIVERY_MACHINE_NAMES, REVIEW_MACHINE_NAMES, TAKEDOWN_MACHINE_NAMES } from '@/lib/status-machine';
 
@@ -109,6 +109,9 @@ export async function PATCH(req: NextRequest) {
   }
 
   const links = body.store_links && typeof body.store_links === 'object' ? body.store_links : {};
+  if (target === 'live' && !hasLiveStoreEvidence(links)) {
+    return NextResponse.json({ error: 'Verified store link evidence is required before marking a release live.' }, { status: 409 });
+  }
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = {
     status: body.status,

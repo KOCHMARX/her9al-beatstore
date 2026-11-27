@@ -1,4 +1,4 @@
-import { DELIVERY_STATUSES, EDITABLE_STATUSES } from './distribution.ts';
+import { DELIVERY_STATUSES, EDITABLE_STATUSES, cleanUrl } from './distribution.ts';
 import { STATUS_MACHINE_TRANSITIONS } from './status-machine.ts';
 
 const REVIEW_INPUT_STATUSES = ['submitted', 'in_review'] as const;
@@ -25,6 +25,15 @@ export function allowedAdminStatuses(status: unknown): string[] {
 
 export function isDeliveryStatus(status: unknown): boolean {
   return typeof status === 'string' && (DELIVERY_STATUSES as readonly string[]).includes(status);
+}
+
+// A staff attestation alone is not platform evidence. Live requires at least
+// one server-validated store URL; provider/webhook proof remains separately
+// BLOCKED until O-17/O-18 are resolved and an adapter is tested.
+export function hasLiveStoreEvidence(links: unknown): boolean {
+  if (!links || typeof links !== 'object' || Array.isArray(links)) return false;
+  const candidate = links as Record<string, unknown>;
+  return ['spotify', 'apple', 'youtube'].some(key => !!cleanUrl(candidate[key]));
 }
 
 // A reason is artist-facing only for review outcomes that require one. Stale text

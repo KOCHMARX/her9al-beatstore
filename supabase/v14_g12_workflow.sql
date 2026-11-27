@@ -1,4 +1,6 @@
--- HER9AL V14 — G1.2 atomic release status/audit workflow. ADDITIVE ONLY.
+-- HER9AL V14 — G1.2 atomic release status/audit workflow. DRAFT / NOT APPLIED.
+-- NON-DESTRUCTIVE DESIGN DRAFT: not strictly new-object-only; it replaces its own
+-- workflow functions and guards existing audit tables. No row is rewritten.
 -- DRAFT / NOT APPLIED. No row is rewritten. No existing table is dropped,
 -- renamed or repurposed. Requires the v12 workflow columns and is intended only
 -- for a separately approved dedicated Preview/Staging project.
@@ -132,6 +134,72 @@ end;
 $$;
 revoke all on function public.apply_release_status_transition(uuid, uuid, text, text, text, jsonb) from public, anon, authenticated;
 grant execute on function public.apply_release_status_transition(uuid, uuid, text, text, text, jsonb) to service_role;
+
+-- Content-only save for Draft and Changes requested. The status is deliberately
+-- unchanged: changes_requested -> draft is not an authoritative review event.
+create or replace function public.save_release_content(
+  p_release_id uuid,
+  p_actor_id uuid,
+  p_expected_status text,
+  p_patch jsonb default '{}'::jsonb
+)
+returns table(id uuid, status text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_current text;
+  v_patch jsonb := coalesce(p_patch, '{}'::jsonb);
+  v_allowed_keys text[] := array[
+    'title','release_type','featured_artists','genre','language','explicit',
+    'release_date','label','copyright_line','cover_path','cover_url','tracks',
+    'platforms','rights_confirmed','updated_at'
+  ];
+begin
+  if p_release_id is null or p_actor_id is null
+     or p_expected_status not in ('draft', 'changes_requested') then
+    raise exception 'invalid content save request';
+  end if;
+  if v_patch ? 'status'
+     or exists (select 1 from jsonb_object_keys(v_patch) as key where key <> all(v_allowed_keys)) then
+    raise exception 'unsupported content save field';
+  end if;
+
+  select r.status into v_current from public.releases r where r.id = p_release_id for update;
+  if not found then
+    raise exception 'release not found';
+  end if;
+  if v_current <> p_expected_status then
+    raise exception 'release status changed concurrently';
+  end if;
+
+  update public.releases r set
+    title = case when v_patch ? 'title' then v_patch->>'title' else r.title end,
+    release_type = case when v_patch ? 'release_type' then v_patch->>'release_type' else r.release_type end,
+    featured_artists = case when v_patch ? 'featured_artists' then v_patch->>'featured_artists' else r.featured_artists end,
+    genre = case when v_patch ? 'genre' then v_patch->>'genre' else r.genre end,
+    language = case when v_patch ? 'language' then v_patch->>'language' else r.language end,
+    explicit = case when v_patch ? 'explicit' then (v_patch->>'explicit')::boolean else r.explicit end,
+    release_date = case when v_patch ? 'release_date' then nullif(v_patch->>'release_date', '')::date else r.release_date end,
+    label = case when v_patch ? 'label' then v_patch->>'label' else r.label end,
+    copyright_line = case when v_patch ? 'copyright_line' then v_patch->>'copyright_line' else r.copyright_line end,
+    cover_path = case when v_patch ? 'cover_path' then nullif(v_patch->>'cover_path', '') else r.cover_path end,
+    cover_url = case when v_patch ? 'cover_url' then nullif(v_patch->>'cover_url', '') else r.cover_url end,
+    tracks = case when v_patch ? 'tracks' then coalesce(v_patch->'tracks', '[]'::jsonb) else r.tracks end,
+    platforms = case when v_patch ? 'platforms' then array(select jsonb_array_elements_text(v_patch->'platforms')) else r.platforms end,
+    rights_confirmed = case when v_patch ? 'rights_confirmed' then (v_patch->>'rights_confirmed')::boolean else r.rights_confirmed end,
+    updated_at = case when v_patch ? 'updated_at' then nullif(v_patch->>'updated_at', '')::timestamptz else now() end
+  where r.id = p_release_id;
+
+  insert into public.release_events (release_id, actor_id, from_status, to_status, note)
+  values (p_release_id, p_actor_id, v_current, v_current, 'Content saved.');
+
+  return query select p_release_id, v_current;
+end;
+$$;
+revoke all on function public.save_release_content(uuid, uuid, text, jsonb) from public, anon, authenticated;
+grant execute on function public.save_release_content(uuid, uuid, text, jsonb) to service_role;
 
 -- A new release and its first history row must also succeed or fail together.
 create or replace function public.create_release_with_audit(

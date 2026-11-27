@@ -12,7 +12,7 @@ import { verifyOwnedStorageObject, verifyReleaseArtwork } from '@/lib/storage-ob
 import { verifyRegisteredAssets } from '@/lib/distribution-assets';
 import { hasVerifiedRightsEvidence } from '@/lib/distribution-rights';
 import { canArtistEdit } from '@/lib/release-workflow';
-import { applyReleaseTransition, createReleaseWithAudit } from '@/lib/release-transition';
+import { applyReleaseTransition, createReleaseWithAudit, saveReleaseContent } from '@/lib/release-transition';
 
 export const runtime = 'nodejs';
 
@@ -217,19 +217,22 @@ export async function PATCH(req: NextRequest) {
     : await validateDraft(db, body, user.id);
   if ('error' in validation) return NextResponse.json({ error: validation.error }, { status: 400 });
 
-  const status = submit ? 'submitted' : 'draft';
-  const transition = await applyReleaseTransition(db, {
-    releaseId: body.id,
-    actorId: user.id,
-    fromStatus: existing.status,
-    toStatus: status,
-    note: submit ? 'Resubmitted after review.' : 'Draft updated.',
-    patch: {
-      ...validation.payload,
-      status,
-      updated_at: new Date().toISOString(),
-    },
-  });
+  const updated_at = new Date().toISOString();
+  const transition = submit
+    ? await applyReleaseTransition(db, {
+      releaseId: body.id,
+      actorId: user.id,
+      fromStatus: existing.status,
+      toStatus: 'submitted',
+      note: 'Resubmitted after review.',
+      patch: { ...validation.payload, status: 'submitted', updated_at },
+    })
+    : await saveReleaseContent(db, {
+      releaseId: body.id,
+      actorId: user.id,
+      fromStatus: existing.status,
+      patch: { ...validation.payload, updated_at },
+    });
   if (!transition.ok) return NextResponse.json({ error: transition.message }, { status: transition.status });
   return NextResponse.json({ id: transition.id, status: transition.status });
 }

@@ -64,6 +64,25 @@ export default function Login() {
     return next.startsWith('/') && !next.startsWith('//') ? next : '/profile';
   };
 
+  const signInWithGoogle = async () => {
+    // Restore the original Supabase Auth Google OAuth flow. Supabase handles
+    // PKCE/state; no app-level GOOGLE_CLIENT_ID/SECRET is read; no fake login;
+    // no secret is printed. Requires NEXT_PUBLIC_SUPABASE_URL +
+    // NEXT_PUBLIC_SUPABASE_ANON_KEY (or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)
+    // and a Supabase-configured Google provider. No remote settings changed.
+    try {
+      const { getSupabase } = await import('@/lib/supabase');
+      const supabase = getSupabase();
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: `${location.origin}/auth/callback` },
+      });
+      if (error) setError(error.message || 'Google sign-in failed.');
+    } catch (e: any) {
+      setError(e?.message || 'Google sign-in is unavailable. Add Supabase keys in .env.local first.');
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true); setError('');
@@ -96,12 +115,10 @@ export default function Login() {
       <button className="primary square" disabled={busy}>{busy ? 'Signing in…' : 'Login'}</button>
     </form>
     {/* Google button restored. Not shown as available until configured AND verified; clicking an unconfigured provider surfaces an honest error. */}
-    <a href="/api/auth/google" className="oauth">Continue with Google</a>
+    <button type="button" className="oauth" onClick={signInWithGoogle}>Continue with Google</button>
     {providers?.google.available ? null : (
       <p className="auth-note">
-        Google sign-in is not enabled on this deployment.
-        {providers?.google.missing?.length ? ` Missing: ${providers.google.missing.join(', ')}.` : ''}
-        {providers?.google.configured && !providers.google.tested ? ' Credentials are present but not verified; complete a real test sign-in, then set GOOGLE_OAUTH_VERIFIED=true and restart.' : ''}
+        Using restored Supabase Google OAuth. Requires <code>NEXT_PUBLIC_SUPABASE_URL</code> + <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> (or <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code>) and a Google provider configured in Supabase Auth. Separate HER9AL direct OAuth (<code>/api/auth/google</code>) needs <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, <code>GOOGLE_OAUTH_VERIFIED=true</code>; not required for this button.
       </p>
     )}
     {providers?.discord.available && <a href="/api/auth/discord" className="oauth">Continue with Discord</a>}

@@ -225,3 +225,55 @@ test('the auth migration chain has no row-destroying or column-dropping SQL', ()
   // The only delete is the bounded expired rate-limit cleanup in v11.
   assert.match(read('supabase/v11_security_hardening.sql'), /delete from public\.api_rate_limits/i);
 });
+
+// ---------------------------------------------------------------------------
+// Staging preflight + transactional dry run artifacts.
+// ---------------------------------------------------------------------------
+
+test('staging preflight SQL is strictly read-only', () => {
+  const sql = read('supabase/preflight/staging_auth_preflight.sql');
+  const executable = sql.replace(/--[^\n]*/g, ' ').replace(/\s+/g, ' ');
+  assert.doesNotMatch(executable, /\b(insert\s+into|update\s+\w|delete\s+from|drop\s+\w|truncate\b|create\s+\w|alter\s+table|grant\s+\w|revoke\s+\w)/i);
+  // It documents the required order and every safety check.
+  for (const needle of [
+    'supabase/schema.sql', 'supabase/v9_pro_upgrade.sql',
+    'supabase/v11_security_hardening.sql', 'supabase/v13_g11_security.sql',
+    'app_users_provider_check', 'app_users_email_credentials_unique',
+    'supabase_migrations.schema_migrations', 'pg_policies',
+    'dist_auth_tokens_user_purpose_idx', 'dist_sessions_user_status_idx',
+    'consume_rate_limit', 'reject_immutable_update',
+    'beat-masters', 'profile-avatars', 'having count(*) > 1',
+  ]) {
+    assert.ok(sql.toLowerCase().includes(needle.toLowerCase()), `preflight must check ${needle}`);
+  }
+});
+
+test('transactional dry run mirrors the four migrations in order inside one transaction', async () => {
+  const { buildDryRun, AUTH_CHAIN: chain, OUTPUT } =
+    await import('../scripts/build-auth-dry-run.ts');
+
+  assert.deepEqual([...chain], [...AUTH_CHAIN]);
+  const generated = buildDryRun(process.cwd());
+
+  // Deterministic and in sync with the committed generated file.
+  assert.equal(generated, read(OUTPUT));
+
+  // Single outer transaction; never commits.
+  assert.ok(generated.trimStart().includes('begin;'));
+  assert.ok(generated.trimEnd().endsWith('rollback;'));
+  assert.doesNotMatch(generated, /\bcommit\s*;/i);
+  const outerBegin = generated.indexOf('begin;');
+  const rollback = generated.lastIndexOf('rollback;');
+  let previous = outerBegin;
+  for (const path of chain) {
+    const at = generated.indexOf(`-- ${path}\n`);
+    assert.ok(at > previous && at < rollback, `${path} must be inside the transaction, in order`);
+    previous = at;
+  }
+
+  // Each migration file appears verbatim.
+  for (const path of chain) {
+    const sql = read(path).replace(/\r\n/g, '\n').trimEnd();
+    assert.ok(generated.includes(sql), `${path} must appear verbatim`);
+  }
+});

@@ -1,4 +1,4 @@
-import { authTokenMatches, createAuthToken, hashAuthToken } from './auth-tokens.ts';
+import { authTokenMatches, createAuthToken, hashAuthToken, type AuthTokenPurpose } from './auth-tokens.ts';
 import { hashPassword, verifyPassword } from './password.ts';
 import { newEmailAccountRole } from './role-policy.ts';
 import { issueSessionToken, revokeAllUserSessions, type IssuedSession } from './session-store.ts';
@@ -29,6 +29,50 @@ export type VerifyEmailResult =
   | { kind: 'ok'; session: IssuedSession }
   | { kind: 'invalid' }
   | { kind: 'error'; code?: string; message: string };
+
+export type ResetPasswordResult =
+  | { kind: 'ok' }
+  | { kind: 'invalid' }
+  | { kind: 'error'; code?: string; message: string; stage: 'claim' | 'password' | 'sessions' };
+
+export type ClaimTokenResult =
+  | { kind: 'ok'; userId: string }
+  | { kind: 'invalid' }
+  | { kind: 'error'; code?: string; message: string };
+
+// Claims a one-time token by moving consumed_at from NULL. The conditional
+// UPDATE is the single-use gate: PostgREST reports the affected rows through
+// `.select()`, so a concurrent request that lost the race receives no row and
+// must be rejected instead of issuing a second session or password change.
+export async function claimAuthToken(
+  db: AuthDb,
+  input: { token: string; purpose: AuthTokenPurpose },
+): Promise<ClaimTokenResult> {
+  const tokenHash = hashAuthToken(input.token);
+  const { data: record, error } = await db
+    .from('dist_auth_tokens')
+    .select('token_hash,user_id,purpose,expires_at,consumed_at')
+    .eq('token_hash', tokenHash)
+    .eq('purpose', input.purpose)
+    .maybeSingle();
+  if (error) return { kind: 'error', code: error.code, message: 'Could not read the token.' };
+  if (!record || record.consumed_at || !authTokenMatches(input.token, record.token_hash, new Date(record.expires_at).getTime())) {
+    return { kind: 'invalid' };
+  }
+
+  const { data: claimed, error: claimError } = await db
+    .from('dist_auth_tokens')
+    .update({ consumed_at: new Date().toISOString() })
+    .eq('token_hash', tokenHash)
+    .eq('purpose', input.purpose)
+    .is('consumed_at', null)
+    .select('user_id')
+    .maybeSingle();
+  if (claimError) return { kind: 'error', code: claimError.code, message: 'Could not consume the token.' };
+  if (!claimed) return { kind: 'invalid' };
+
+  return { kind: 'ok', userId: String(claimed.user_id ?? record.user_id) };
+}
 
 function account(data: Record<string, any>): EmailAccount {
   return {
@@ -124,44 +168,30 @@ export async function loginEmailAccount(
 }
 
 export async function verifyEmailAccount(db: AuthDb, token: string): Promise<VerifyEmailResult> {
-  const tokenHash = hashAuthToken(token);
-  const { data: record, error } = await db
-    .from('dist_auth_tokens')
-    .select('token_hash,user_id,purpose,expires_at,consumed_at')
-    .eq('token_hash', tokenHash)
-    .eq('purpose', 'email_verify')
-    .maybeSingle();
-  if (error) return { kind: 'error', code: error.code, message: 'Could not read the verification token.' };
-  if (!record || record.consumed_at || !authTokenMatches(token, record.token_hash, new Date(record.expires_at).getTime())) {
-    return { kind: 'invalid' };
-  }
+  const claim = await claimAuthToken(db, { token, purpose: 'email_verify' });
+  if (claim.kind === 'invalid') return { kind: 'invalid' };
+  if (claim.kind === 'error') return { kind: 'error', code: claim.code, message: claim.message };
 
+  // The token is already consumed, so only the winning request reaches here.
   const verifiedAt = new Date().toISOString();
   const { error: userError } = await db
     .from('app_users')
     .update({ email_verified_at: verifiedAt })
-    .eq('id', record.user_id);
+    .eq('id', claim.userId);
   if (userError) return { kind: 'error', code: userError.code, message: 'Could not verify email.' };
-
-  const { error: consumeError } = await db
-    .from('dist_auth_tokens')
-    .update({ consumed_at: verifiedAt })
-    .eq('token_hash', tokenHash)
-    .is('consumed_at', null);
-  if (consumeError) return { kind: 'error', code: consumeError.code, message: 'Could not consume the verification token.' };
 
   // Read the account so the issued session carries the same identity the login
   // path would carry. A failure here must not silently produce an empty session.
   const { data: user, error: readError } = await db
     .from('app_users')
     .select('id,email,display_name,avatar_url,role,provider')
-    .eq('id', record.user_id)
+    .eq('id', claim.userId)
     .maybeSingle();
   if (readError || !user) {
     return { kind: 'error', code: readError?.code, message: 'Email verified, but the account could not be read. Please log in.' };
   }
 
-  await revokeAllUserSessions(db, record.user_id, 'login');
+  await revokeAllUserSessions(db, claim.userId, 'login');
   const session = await issueSessionToken(db, {
     id: user.id,
     provider: 'email',
@@ -171,4 +201,35 @@ export async function verifyEmailAccount(db: AuthDb, token: string): Promise<Ver
   }, { emailVerified: true });
 
   return { kind: 'ok', session };
+}
+
+// Claims the reset token before touching the password, so two concurrent
+// submissions cannot both change it. A failure after the claim burns the token
+// by design; the user must request a fresh reset link.
+export async function resetPasswordWithToken(
+  db: AuthDb,
+  input: { token: string; password: string },
+): Promise<ResetPasswordResult> {
+  const claim = await claimAuthToken(db, { token: input.token, purpose: 'password_reset' });
+  if (claim.kind === 'invalid') return { kind: 'invalid' };
+  if (claim.kind === 'error') return { kind: 'error', code: claim.code, message: claim.message, stage: 'claim' };
+
+  const { error } = await db
+    .from('app_users')
+    .update({ password_hash: hashPassword(input.password), updated_at: new Date().toISOString() })
+    .eq('id', claim.userId);
+  if (error) return { kind: 'error', code: error.code, message: 'Could not reset password.', stage: 'password' };
+
+  try {
+    await revokeAllUserSessions(db, claim.userId, 'password_change');
+  } catch (error) {
+    return {
+      kind: 'error',
+      code: error instanceof Error ? error.name : undefined,
+      message: 'Password changed, but existing sessions could not be revoked.',
+      stage: 'sessions',
+    };
+  }
+
+  return { kind: 'ok' };
 }

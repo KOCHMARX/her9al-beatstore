@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { emailAuthConfigurationError, missingEmailAuthEnv } from '../lib/auth-config.ts';
 import { verifySessionToken } from '../lib/auth-session.ts';
-import { loginEmailAccount, registerEmailAccount, verifyEmailAccount } from '../lib/email-auth.ts';
+import { createAuthToken } from '../lib/auth-tokens.ts';
+import { loginEmailAccount, registerEmailAccount, resetPasswordWithToken, verifyEmailAccount } from '../lib/email-auth.ts';
 import { oauthProviderStatus } from '../lib/oauth-flow.ts';
 import { verifyPassword } from '../lib/password.ts';
 import { fakeDb } from './fake-db.ts';
@@ -239,6 +240,69 @@ test('one-time token consumption never filters NULL with eq', () => {
   for (const file of ['lib/email-auth.ts', 'app/api/auth/email/reset/route.ts']) {
     const source = readFileSync(file, 'utf8');
     assert.doesNotMatch(source, /\.eq\('consumed_at',\s*null\)/, `${file} must not use eq with NULL`);
-    assert.match(source, /\.is\('consumed_at',\s*null\)/, `${file} must use is with NULL`);
   }
+
+  // Consumption is centralised in claimAuthToken and must read the affected
+  // row back, otherwise a lost race would be treated as success.
+  const auth = readFileSync('lib/email-auth.ts', 'utf8');
+  assert.match(auth, /\.is\('consumed_at',\s*null\)/);
+  assert.match(auth, /\.select\('user_id'\)/);
+  assert.match(readFileSync('app/api/auth/email/reset/route.ts', 'utf8'), /resetPasswordWithToken\(/);
+});
+
+test('concurrent verification double-submit consumes the token once', async () => {
+  const db = authDb();
+  const created = await registerEmailAccount(db, {
+    email: 'race-verify@example.invalid',
+    password: 'password-123',
+  });
+  assert.equal(created.kind, 'created');
+  if (created.kind !== 'created') return;
+
+  const results = await Promise.all([
+    verifyEmailAccount(db, created.verificationToken),
+    verifyEmailAccount(db, created.verificationToken),
+  ]);
+
+  assert.equal(results.filter(result => result.kind === 'ok').length, 1);
+  assert.equal(results.filter(result => result.kind === 'invalid').length, 1);
+  assert.equal(db.tables.dist_sessions.filter(row => row.status === 'active').length, 1);
+  assert.ok(db.tables.app_users[0].email_verified_at);
+});
+
+test('concurrent password-reset double-submit changes the password once', async () => {
+  const db = authDb();
+  const created = await registerEmailAccount(db, {
+    email: 'race-reset@example.invalid',
+    password: 'original-pass',
+  });
+  assert.equal(created.kind, 'created');
+  if (created.kind !== 'created') return;
+
+  const issued = createAuthToken('password_reset', 3_600);
+  db.tables.dist_auth_tokens.push({
+    token_hash: issued.tokenHash,
+    user_id: db.tables.app_users[0].id,
+    purpose: 'password_reset',
+    created_at: new Date(issued.createdAt).toISOString(),
+    expires_at: new Date(issued.expiresAt).toISOString(),
+    consumed_at: null,
+  });
+
+  const results = await Promise.all([
+    resetPasswordWithToken(db, { token: issued.token, password: 'first-new-pass' }),
+    resetPasswordWithToken(db, { token: issued.token, password: 'second-new-pass' }),
+  ]);
+
+  assert.equal(results.filter(result => result.kind === 'ok').length, 1);
+  assert.equal(results.filter(result => result.kind === 'invalid').length, 1);
+
+  const stored = db.tables.app_users[0].password_hash;
+  const winners = [
+    verifyPassword('first-new-pass', stored),
+    verifyPassword('second-new-pass', stored),
+  ];
+  assert.equal(winners.filter(Boolean).length, 1);
+  assert.equal(verifyPassword('original-pass', stored), false);
+  assert.ok(db.tables.dist_auth_tokens.find(row => row.token_hash === issued.tokenHash)?.consumed_at);
 });

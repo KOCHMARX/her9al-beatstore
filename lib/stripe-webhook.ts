@@ -71,7 +71,7 @@ function isDuplicate(error: any) {
   return String(error?.code ?? '') === '23505' || /duplicate key|unique constraint/i.test(String(error?.message ?? ''));
 }
 
-async function applyEffect(db: any, classified: ReturnType<typeof classifyStripeEvent>, event: unknown): Promise<StripeWebhookResult & { orderId: string | null }> {
+export async function applyEffect(db: any, classified: ReturnType<typeof classifyStripeEvent>, event: unknown): Promise<StripeWebhookResult & { orderId: string | null }> {
   if (classified.kind === 'ignored' || !classified.orderId) {
     return { status: 200, body: { received: true, no_effect: true }, orderId: null };
   }
@@ -97,14 +97,20 @@ async function applyEffect(db: any, classified: ReturnType<typeof classifyStripe
       return { status: 200, body: { received: true, no_change: true }, orderId: classified.orderId };
     }
     const sessionId = (event as any)?.data?.object?.id;
-    const { error } = await db.from('orders').update({
+    // Conditional update + affected-row count: zero rows means a concurrent
+    // request already changed state; treat as stale, never as success.
+    const { data: updated, error } = await db.from('orders').update({
       status: 'paid',
       provider_ref: typeof sessionId === 'string' ? sessionId : null,
       paid_at: new Date().toISOString(),
-    }).eq('id', classified.orderId).eq('status', 'pending');
+    }).eq('id', classified.orderId).eq('status', 'pending').select('id').maybeSingle();
     if (error) {
       console.error('HER9AL WEBHOOK FULFILMENT ERROR', { code: error.code });
       return { status: 500, body: { error: 'fulfilment_failed' }, orderId: classified.orderId };
+    }
+    if (!updated) {
+      console.error('HER9AL WEBHOOK STALE UPDATE', { code: 'stale_order', kind: 'checkout_paid' });
+      return { status: 409, body: { error: 'stale_order', no_change: true }, orderId: classified.orderId };
     }
     return { status: 200, body: { received: true }, orderId: classified.orderId };
   }
@@ -118,11 +124,15 @@ async function applyEffect(db: any, classified: ReturnType<typeof classifyStripe
     if (current !== 'paid') {
       return { status: 200, body: { received: true, no_change: true }, orderId: classified.orderId };
     }
-    const { error } = await db.from('orders').update({ status: 'refunded' })
-      .eq('id', classified.orderId).eq('status', 'paid');
+    const { data: updated, error } = await db.from('orders').update({ status: 'refunded' })
+      .eq('id', classified.orderId).eq('status', 'paid').select('id').maybeSingle();
     if (error) {
       console.error('HER9AL WEBHOOK REFUND ERROR', { code: error.code });
       return { status: 500, body: { error: 'refund_failed' }, orderId: classified.orderId };
+    }
+    if (!updated) {
+      console.error('HER9AL WEBHOOK STALE UPDATE', { code: 'stale_order', kind: 'charge_refunded' });
+      return { status: 409, body: { error: 'stale_order', no_change: true }, orderId: classified.orderId };
     }
     return { status: 200, body: { received: true }, orderId: classified.orderId };
   }
@@ -131,11 +141,15 @@ async function applyEffect(db: any, classified: ReturnType<typeof classifyStripe
   if (current !== 'pending') {
     return { status: 200, body: { received: true, no_change: true }, orderId: classified.orderId };
   }
-  const { error } = await db.from('orders').update({ status: 'cancelled' })
-    .eq('id', classified.orderId).eq('status', 'pending');
+  const { data: updated, error } = await db.from('orders').update({ status: 'cancelled' })
+    .eq('id', classified.orderId).eq('status', 'pending').select('id').maybeSingle();
   if (error) {
     console.error('HER9AL WEBHOOK EXPIRY ERROR', { code: error.code });
     return { status: 500, body: { error: 'expiry_failed' }, orderId: classified.orderId };
+  }
+  if (!updated) {
+    console.error('HER9AL WEBHOOK STALE UPDATE', { code: 'stale_order', kind: 'checkout_expired' });
+    return { status: 409, body: { error: 'stale_order', no_change: true }, orderId: classified.orderId };
   }
   return { status: 200, body: { received: true }, orderId: classified.orderId };
 }

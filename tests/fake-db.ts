@@ -1,6 +1,6 @@
 // Minimal in-memory Supabase-shaped DB used only by unit tests. No network or real DB access.
 type Row = Record<string, any>;
-type Filter = { field: string; value: any; values?: any[] };
+type Filter = { field: string; value: any; values?: any[]; is?: boolean };
 
 export type FakeDbOptions = {
   fail?: (op: string, table: string, payload: any) => any | undefined;
@@ -32,11 +32,16 @@ function readPath(row: any, path: string): any {
 function matches(row: Row, filters: Filter[]) {
   return filters.every(filter => {
     const actual = readPath(row, filter.field);
+    // `.is(field, null)` is the only PostgREST filter that matches NULL.
+    if (filter.is) return actual === filter.value;
     if ('values' in filter) {
       const values = filter.values || [];
       if (Array.isArray(actual)) return actual.some(item => values.some(value => String(item) === String(value)));
       return values.some(value => actual === value);
     }
+    // PostgREST renders `.eq(field, null)` as `eq.null`, which never matches a
+    // NULL column. Mirror that so a replay-protection regression fails here.
+    if (filter.value === null) return false;
     if (Array.isArray(actual)) return actual.some(item => String(item) === String(filter.value));
     return actual === filter.value;
   });
@@ -96,6 +101,7 @@ export function fakeDb(seed: Record<string, Row[]>, options: FakeDbOptions = {})
 
     const query: any = {
       eq(field: string, value: any) { filters.push({ field, value }); return query; },
+      is(field: string, value: any) { filters.push({ field, value, is: true }); return query; },
       in(field: string, values: any[]) { filters.push({ field, value: values, values }); return query; },
       order() { return query; },
       limit(count: number) { limitCount = count; return query; },

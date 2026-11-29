@@ -147,7 +147,7 @@ export async function verifyEmailAccount(db: AuthDb, token: string): Promise<Ver
     .from('dist_auth_tokens')
     .update({ consumed_at: verifiedAt })
     .eq('token_hash', tokenHash)
-    .eq('consumed_at', null);
+    .is('consumed_at', null);
   if (consumeError) return { kind: 'error', code: consumeError.code, message: 'Could not consume the verification token.' };
 
   // Read the account so the issued session carries the same identity the login

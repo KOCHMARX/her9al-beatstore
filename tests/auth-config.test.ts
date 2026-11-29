@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { emailAuthConfigurationError, missingEmailAuthEnv } from '../lib/auth-config.ts';
 import { verifySessionToken } from '../lib/auth-session.ts';
@@ -208,6 +209,13 @@ test('login is refused before email verification and works afterwards', async ()
   // The verification token is single-use.
   const replay = await verifyEmailAccount(db, created.verificationToken);
   assert.equal(replay.kind, 'invalid');
+
+  // Consuming the token must use PostgREST's `.is('consumed_at', null)`; an
+  // `.eq(..., null)` filter never matches a NULL column, so the token would
+  // never be marked used and replay protection would silently fail.
+  const consume = db.calls.find(call => call.op === 'update' && call.table === 'dist_auth_tokens');
+  assert.ok(consume);
+  assert.ok(consume.filters.some(filter => filter.field === 'consumed_at' && filter.is === true));
 });
 
 test('an expired verification token is rejected', async () => {
@@ -223,4 +231,14 @@ test('an expired verification token is rejected', async () => {
   const result = await verifyEmailAccount(db, created.verificationToken);
   assert.equal(result.kind, 'invalid');
   assert.equal(db.tables.app_users[0].email_verified_at, undefined);
+});
+
+test('one-time token consumption never filters NULL with eq', () => {
+  // PostgREST serialises `.eq(column, null)` as `eq.null`, which does not match
+  // NULL, so the UPDATE would affect zero rows and the token could be replayed.
+  for (const file of ['lib/email-auth.ts', 'app/api/auth/email/reset/route.ts']) {
+    const source = readFileSync(file, 'utf8');
+    assert.doesNotMatch(source, /\.eq\('consumed_at',\s*null\)/, `${file} must not use eq with NULL`);
+    assert.match(source, /\.is\('consumed_at',\s*null\)/, `${file} must use is with NULL`);
+  }
 });

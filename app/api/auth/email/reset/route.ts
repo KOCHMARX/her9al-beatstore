@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     const { error: consumeError } = await db.from('dist_auth_tokens')
       .update({ consumed_at: consumedAt })
       .eq('token_hash', tokenHash)
-      .eq('consumed_at', null);
+      .is('consumed_at', null);
     if (consumeError) return NextResponse.json({ error: 'Could not consume reset token.' }, { status: 503 });
 
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });

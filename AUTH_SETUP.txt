@@ -24,10 +24,14 @@ SQL Editor, review and run these files in order:
 
   1. supabase/schema.sql
   2. supabase/v9_pro_upgrade.sql
-  3. supabase/v13_g11_security.sql
+  3. supabase/v11_security_hardening.sql
+  4. supabase/v13_g11_security.sql
 
 These add the existing app_users password column, email_verified_at,
-dist_auth_tokens and dist_sessions. No migration is applied by this package.
+dist_auth_tokens, dist_sessions, and the shared rate limiter. Signup, login,
+verification, and reset all call the rate limiter and fail closed with a 503
+when `consume_rate_limit` is absent, so v11 is required before auth works.
+No migration is applied by this package.
 
 2) GET THE EXACT VALUES
 -----------------------

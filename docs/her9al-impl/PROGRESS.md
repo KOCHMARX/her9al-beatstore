@@ -356,3 +356,5 @@ Statuses use `docs/her9al-impl/PROGRESS.md` vocabulary. "Locally verified" = nam
 2. Reset-request (`app/api/auth/email/reset-request`): no email delivery; cannot prove production reset; honest status field; externally blocked provider. 
 3. `v14`-`v18` additive SQL + `v13` remain unapplied; no live DB proof. 
 4. Real staging acceptance + real local flows on isolated DB once separately authorized.
+
+- 2026-11-29: Final local security pass. applyEffect (lib/stripe-webhook.ts): conditional orders UPDATE + .select(id).maybeSingle(); affected-row count checked; zero rows -> 409 stale_order, never success; applies to checkout_paid/charge_refunded/checkout_expired; preserve ledger idempotency; applyEffect exported; added concurrent + stale regressions (tests/stripe-webhook-stale.test.ts). Beatstore/Auth/Artist/Admin/Distribution/UI audited; no remote; no SQL; no secrets. npm test 182/182, npx tsc --noEmit, npx eslint ., npm run build, npm run test:smoke PASS.

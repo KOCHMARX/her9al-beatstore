@@ -255,8 +255,8 @@ test('transactional dry run mirrors the four migrations in order inside one tran
   assert.deepEqual([...chain], [...AUTH_CHAIN]);
   const generated = buildDryRun(process.cwd());
 
-  // Deterministic and in sync with the committed generated file.
-  assert.equal(generated, read(OUTPUT));
+  // Deterministic and in sync with the committed generated file (CRLF-tolerant).
+  assert.equal(generated, read(OUTPUT).replace(/\r\n/g, '\n'));
 
   // Single outer transaction; never commits.
   assert.ok(generated.trimStart().includes('begin;'));

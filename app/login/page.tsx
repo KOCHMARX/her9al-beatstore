@@ -75,7 +75,6 @@ export default function Login() {
   };
 
   const emailUnavailable = providers !== null && !providers.email.available;
-  const oauthAvailable = !!(providers?.google.available || providers?.discord.available);
   const oauthNeedsVerification = !!(
     (providers?.google.configured && !providers.google.tested)
     || (providers?.discord.configured && !providers.discord.tested)
@@ -96,10 +95,16 @@ export default function Login() {
       <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
       <button className="primary square" disabled={busy}>{busy ? 'Signing in…' : 'Login'}</button>
     </form>
-    {oauthAvailable && <div className="auth-divider"><span>OR</span></div>}
-    {providers?.google.available && <a href="/api/auth/google" className="oauth">Continue with Google</a>}
+    {/* Google button restored. Not shown as available until configured AND verified; clicking an unconfigured provider surfaces an honest error. */}
+    <a href="/api/auth/google" className="oauth">Continue with Google</a>
+    {providers?.google.available ? null : (
+      <p className="auth-note">
+        Google sign-in is not enabled on this deployment.
+        {providers?.google.missing?.length ? ` Missing: ${providers.google.missing.join(', ')}.` : ''}
+        {providers?.google.configured && !providers.google.tested ? ' Credentials are present but not verified; complete a real test sign-in, then set GOOGLE_OAUTH_VERIFIED=true and restart.' : ''}
+      </p>
+    )}
     {providers?.discord.available && <a href="/api/auth/discord" className="oauth">Continue with Discord</a>}
-    {providers && !oauthAvailable && <p className="auth-note">Google and Discord sign-in are not enabled on this deployment.</p>}
     {oauthNeedsVerification && <p className="auth-note">OAuth credentials are present but not verified. Complete a real test sign-in, then set <code>GOOGLE_OAUTH_VERIFIED=true</code> or <code>DISCORD_OAUTH_VERIFIED=true</code> and restart.</p>}
     <small>New to HER9AL? <Link href="/signup">Create an account</Link></small>
   </div></main>;

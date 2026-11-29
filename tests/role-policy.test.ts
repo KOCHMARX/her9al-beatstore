@@ -104,3 +104,34 @@ test('owner bootstrap is one-time, provider-keyed, and never re-promotes on ordi
   });
   assert.equal(ordinaryNewUser.role, 'customer');
 });
+
+test("provider='email' (and any non google/discord provider) can never claim owner bootstrap", () => {
+  // v13 dist_owner_bootstrap.provider allows only google/discord; email signup
+  // can never grant a privileged role. Reject explicitly, no schema change.
+  for (const provider of ['email', 'unknown', '', 'Google', 'google '] as const) {
+    const decision = decideOwnerBootstrap({
+      existingRole: null,
+      ownerCount: 0,
+      ownerEmail: 'owner@example.com',
+      incomingEmail: 'owner@example.com',
+      provider,
+      providerUserId: 'subject',
+      bootstrapAlreadyUsed: false,
+    });
+    assert.equal(decision.role, 'customer', `provider=${provider} must not claim owner`);
+    assert.equal(decision.shouldInsertLedger, false, `provider=${provider} must not insert a ledger row`);
+  }
+
+  // Exact google/discord still bootstraps.
+  const ok = decideOwnerBootstrap({
+    existingRole: null,
+    ownerCount: 0,
+    ownerEmail: 'owner@example.com',
+    incomingEmail: 'owner@example.com',
+    provider: 'discord',
+    providerUserId: 'subject',
+    bootstrapAlreadyUsed: false,
+  });
+  assert.equal(ok.role, 'owner');
+  assert.equal(ok.shouldInsertLedger, true);
+});

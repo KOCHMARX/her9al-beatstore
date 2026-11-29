@@ -70,3 +70,20 @@ test('an unreadable bootstrap ledger fails closed instead of granting owner', as
   assert.equal(user.role, 'customer');
   assert.equal(db.tables.dist_owner_bootstrap.length, 0);
 });
+
+test("provider='email' cannot claim owner bootstrap or insert a ledger row", async () => {
+  // dist_owner_bootstrap.provider (v13) allows only google/discord, and email
+  // signup can never grant a privileged role. provider='email' must be rejected
+  // explicitly instead of producing a row the database would reject.
+  const db = fakeDb({ app_users: [], dist_owner_bootstrap: [] });
+  const user = await upsertOAuthUser({
+    provider: 'email',
+    providerUserId: 'email-owner-subject',
+    email: 'owner@example.com', // matches OWNER_EMAIL and ownerCount is 0
+    name: 'Owner',
+  }, db);
+
+  assert.equal(user.role, 'customer');
+  assert.equal(db.tables.dist_owner_bootstrap.length, 0);
+  assert.equal(db.calls.filter(call => call.op === 'insert' && call.table === 'dist_owner_bootstrap').length, 0);
+});

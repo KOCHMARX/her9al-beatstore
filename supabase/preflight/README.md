@@ -28,6 +28,39 @@ are **not** auth dependencies.
 - Record current migration history (see preflight Section 2).
 - Use a rotated staging secret key; never reuse a production key.
 
+## Manual prerequisites checklist (verify by hand; NOT verifiable from this repo)
+
+These cannot be proven from files. Complete every item before considering any migration:
+
+- [ ] **Rotate the previously exposed staging secret.** A staging secret key that was
+      pasted into chat/logs is exposed; rotate it in the Supabase dashboard and use
+      only the new value. Never print, commit, or read back any secret.
+- [ ] **Verify the Supabase project reference independently.** Confirm the project
+      ref / URL (dashboard project reference, not inferred from code) is the intended
+      disposable staging project. Cross-check `SUPABASE_URL` /
+      `NEXT_PUBLIC_SUPABASE_URL`. Do not assume.
+- [ ] **Verify staging is disposable and isolated from production.** Separate
+      project, separate credentials, no shared storage, no production URL/key in
+      staging env, and confirm production is untouched. No production access.
+- [ ] **Verify a backup/snapshot exists.** Take a fresh backup/snapshot of staging
+      (or confirm empty), record where it is, and confirm restore is possible.
+- [ ] **Review migration history before any migration.** Inspect applied versions
+      (`supabase_migrations.schema_migrations`, preflight Section 2) so the four
+      files are not already partially applied; confirm re-runnable `if not exists`
+      behavior is acceptable.
+- [ ] **Run the read-only preflight and inspect all results.** Execute
+      `staging_auth_preflight.sql`; confirm no duplicate emails, no unexpected
+      provider, correct constraint name, no conflicting pre-existing objects, no
+      secrets leaked, and intentional overwrite acceptance. Nothing it returns is
+      applied automatically.
+- [ ] **Run the transactional dry-run only after preflight is clean.** Only then run
+      `staging_auth_dry_run.sql`, confirm `begin;...rollback;` with no `commit`,
+      confirm no persistent change afterward, and re-run preflight to verify
+      nothing changed.
+- [ ] **Require separate explicit approval before applying migrations.** Dry-run
+      success is NOT migration approval. Applying the four files requires a distinct
+      human go-ahead on staging; production migration is not authorized by this artifact.
+
 ## Step 1 — read-only preflight
 
 `supabase/preflight/staging_auth_preflight.sql`

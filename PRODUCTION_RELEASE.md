@@ -53,15 +53,19 @@ Set variables separately for **Development**, **Preview**, and **Production**. D
 |---|---:|---:|---:|---|
 | `APP_URL` | Required | Required | Required | Exact context-specific origin; no trailing slash |
 | `NEXT_PUBLIC_SUPABASE_URL` | Required | Required | Required | Public project URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Required | Required | Required | Public anon/publishable key; never use service role here |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Required | Required | Required | Public publishable key (`sb_publishable_...` or legacy anon JWT); never use a secret/service-role key here |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Optional | Optional | Optional | New-name alias for the publishable key; `ANON_KEY` wins if both are set |
 | `SUPABASE_URL` | Optional | Optional | Optional | Server alias; falls back to public URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Required | Required | Required | Server only |
+| `SUPABASE_SERVICE_ROLE_KEY` | Required | Required | Required | Server only; `sb_secret_...` or legacy service_role JWT |
+| `SUPABASE_SECRET_KEY` | Optional | Optional | Optional | New-name alias for the server key; `SERVICE_ROLE_KEY` wins if both are set |
 | `AUTH_SECRET` | Required | Required | Required | At least 32 random bytes; keep stable per environment or sessions are invalidated |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Google login | For Google login | For Google login | Secret stays server only |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | For Discord login | For Discord login | For Discord login | Secret stays server only |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Optional | Optional | Optional | Both required for a complete payment flow; use test mode outside Production |
 | `STORE_CURRENCY` | Optional | Optional | Optional | Three-letter lowercase code; defaults to `usd` |
 | `DISTRIBUTION_ENABLED` | Optional | Optional | Optional | Server-only exact `true` enables Distribution; unset/any other value keeps Beatstore-only 404 gating. Never prefix with `NEXT_PUBLIC_`. |
+
+The installed `@supabase/supabase-js` version recognizes both the new `sb_publishable_...`/`sb_secret_...` keys and legacy JWTs. A publishable key in the server slot is rejected, and a secret key in any `NEXT_PUBLIC_` variable is rejected. Run `npm run check:supabase` to verify presence and format without printing values.
 
 `DISTRIBUTOR_API_URL` and `DISTRIBUTOR_API_KEY` do not enable delivery: the adapter is intentionally unimplemented. Do not add them until a real provider contract and tested adapter exist.
 

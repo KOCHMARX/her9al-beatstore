@@ -9,23 +9,26 @@ import { fakeDb } from './fake-db.ts';
 
 process.env.AUTH_SECRET = 'test-auth-secret';
 
+const FAKE_SECRET = 'sb_secret_FAKE_TEST_ONLY_000000000000000000';
+const FAKE_PUBLISHABLE = 'sb_publishable_FAKE_TEST_ONLY_000000000000000';
+
 const configuredEnv = {
   SUPABASE_URL: 'https://example.supabase.co',
-  SUPABASE_SERVICE_ROLE_KEY: 'service-role-value-never-returned',
+  SUPABASE_SERVICE_ROLE_KEY: FAKE_SECRET,
   AUTH_SECRET: 'test-auth-secret',
 };
 
 test('missing email auth configuration reports variable names, never values', () => {
   assert.deepEqual(missingEmailAuthEnv({}), [
     'SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)',
-    'SUPABASE_SERVICE_ROLE_KEY',
+    'SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY)',
     'AUTH_SECRET',
   ]);
 
   // NEXT_PUBLIC_SUPABASE_URL is an accepted alias for the server URL.
   assert.deepEqual(
     missingEmailAuthEnv({ NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co' }),
-    ['SUPABASE_SERVICE_ROLE_KEY', 'AUTH_SECRET'],
+    ['SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY)', 'AUTH_SECRET'],
   );
 
   const problem = emailAuthConfigurationError({});
@@ -33,11 +36,12 @@ test('missing email auth configuration reports variable names, never values', ()
   assert.equal(problem.code, 'auth_not_configured');
   assert.deepEqual(problem.missing, [
     'SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)',
-    'SUPABASE_SERVICE_ROLE_KEY',
+    'SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY)',
     'AUTH_SECRET',
   ]);
   // The actionable message names what to add but must not contain a value.
   assert.match(problem.message, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(problem.message, /SUPABASE_SECRET_KEY/);
   assert.match(problem.message, /\.env\.local/);
   assert.match(problem.message, /restart/i);
 });
@@ -45,6 +49,60 @@ test('missing email auth configuration reports variable names, never values', ()
 test('configured email auth has no configuration problem', () => {
   assert.deepEqual(missingEmailAuthEnv(configuredEnv), []);
   assert.equal(emailAuthConfigurationError(configuredEnv), null);
+});
+
+test('new Supabase key names and legacy service_role JWTs are accepted', () => {
+  const aliasEnv = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SECRET_KEY: FAKE_SECRET,
+    AUTH_SECRET: 'test-auth-secret',
+  };
+  assert.deepEqual(missingEmailAuthEnv(aliasEnv), []);
+  assert.equal(emailAuthConfigurationError(aliasEnv), null);
+
+  const encode = (value: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(value)).toString('base64url');
+  const legacyServiceRoleJwt = [
+    encode({ alg: 'HS256', typ: 'JWT' }),
+    encode({ role: 'service_role' }),
+    'fake-signature',
+  ].join('.');
+  const legacyEnv = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: legacyServiceRoleJwt,
+    AUTH_SECRET: 'test-auth-secret',
+  };
+  assert.deepEqual(missingEmailAuthEnv(legacyEnv), []);
+  assert.equal(emailAuthConfigurationError(legacyEnv), null);
+});
+
+test('a publishable key in the server slot is rejected without echoing the key', () => {
+  const env = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: FAKE_PUBLISHABLE,
+    AUTH_SECRET: 'test-auth-secret',
+  };
+  const problem = emailAuthConfigurationError(env);
+  assert.ok(problem);
+  assert.equal(problem.code, 'supabase_key_mismatch');
+  assert.deepEqual(problem.missing, ['SUPABASE_SERVICE_ROLE_KEY']);
+  assert.match(problem.message, /publishable\/anon/);
+  assert.equal(JSON.stringify(problem).includes(FAKE_PUBLISHABLE), false);
+});
+
+test('a secret key in a NEXT_PUBLIC_ variable is rejected without echoing the key', () => {
+  const env = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: FAKE_SECRET,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: FAKE_SECRET,
+    AUTH_SECRET: 'test-auth-secret',
+  };
+  const problem = emailAuthConfigurationError(env);
+  assert.ok(problem);
+  assert.equal(problem.code, 'supabase_key_mismatch');
+  assert.deepEqual(problem.missing, ['NEXT_PUBLIC_SUPABASE_ANON_KEY']);
+  assert.match(problem.message, /NEXT_PUBLIC_/);
+  assert.equal(JSON.stringify(problem).includes(FAKE_SECRET), false);
 });
 
 test('OAuth providers stay unavailable until credentials exist and a real test is recorded', () => {

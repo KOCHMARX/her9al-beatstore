@@ -37,14 +37,24 @@ Supabase Dashboard -> Project Settings -> API (or API Keys):
     The Project URL, for example https://<project-ref>.supabase.co
 
   NEXT_PUBLIC_SUPABASE_ANON_KEY
-    The anon/public/publishable key. Browser-safe, but never the service key.
+    The publishable key. Accepts the new sb_publishable_... format or a
+    legacy anon JWT. Browser-safe, but never the secret/service key.
+
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+    Optional new-name alias for the same publishable key. If both browser
+    names are set, NEXT_PUBLIC_SUPABASE_ANON_KEY wins.
 
   SUPABASE_URL
     The same Project URL as NEXT_PUBLIC_SUPABASE_URL. Used by the server.
 
   SUPABASE_SERVICE_ROLE_KEY
-    The service_role / secret key. SERVER ONLY. Never put it in a
-    NEXT_PUBLIC_ variable, browser code, logs, screenshots, Git or a ZIP.
+    The secret key. Accepts the new sb_secret_... format or a legacy
+    service_role JWT. SERVER ONLY. Never put it in a NEXT_PUBLIC_ variable,
+    browser code, logs, screenshots, Git or a ZIP.
+
+  SUPABASE_SECRET_KEY
+    Optional new-name alias for the same server key. If both server names
+    are set, SUPABASE_SERVICE_ROLE_KEY wins.
 
   AUTH_SECRET
     Generate a long random local value, for example:
@@ -61,14 +71,18 @@ Create the file beside package.json, middleware.ts and app/. Do not create it in
 an older extracted copy. Example (replace every placeholder):
 
   NEXT_PUBLIC_SUPABASE_URL=https://YOURPROJECT.supabase.co
-  NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_ANON_OR_PUBLISHABLE_KEY
+  NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_YOUR_PUBLISHABLE_KEY
   SUPABASE_URL=https://YOURPROJECT.supabase.co
-  SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_OR_SECRET_KEY
+  SUPABASE_SERVICE_ROLE_KEY=sb_secret_YOUR_SECRET_KEY
   AUTH_SECRET=YOUR_LONG_RANDOM_VALUE
   APP_URL=http://localhost:3000
   DISTRIBUTION_ENABLED=true
 
-.env.local is gitignored and is never included in HER9AL-FINAL.zip.
+Do not commit .env.local. It is gitignored and is not included in the ZIP.
+
+The repository also accepts the new-name aliases
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and SUPABASE_SECRET_KEY. If both names
+for the same slot are set, the legacy names (ANON_KEY / SERVICE_ROLE_KEY) win.
 
 4) RESTART NEXT
 ---------------
@@ -76,7 +90,14 @@ Next reads .env.local at startup. If you edit it while `next dev` is running,
 stop the server with Ctrl+C and start it again:
 
   cd C:\Users\user\Downloads\HER9AL-GITHUB
+  npm run check:supabase
   npm run dev -- -p 3000
+
+`npm run check:supabase` reads .env.local and prints only presence/format
+labels, booleans and safe problem messages. It never prints the URL value, a key
+value or a secret. It reports the new sb_publishable_/sb_secret_ formats, legacy
+JWTs, missing variables, a publishable key in the server slot, and any secret
+key found in a NEXT_PUBLIC_ variable.
 
 5) VERIFY LOCAL AUTH
 --------------------

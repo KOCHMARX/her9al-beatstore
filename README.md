@@ -22,18 +22,22 @@ Expected: Success.
 ## Vercel environment variables
 Keep your existing variables and add:
 
-- `SUPABASE_SERVICE_ROLE_KEY` — Supabase Settings → API Keys → secret/service-role key. **Server-only. Never prefix with NEXT_PUBLIC.**
+- `SUPABASE_SERVICE_ROLE_KEY` — Supabase Settings → API Keys → secret key. Accepts the new `sb_secret_...` format or a legacy `service_role` JWT. **Server-only. Never prefix with NEXT_PUBLIC.**
+- `SUPABASE_SECRET_KEY` — optional new-name alias for the same server key. If both names are set, `SUPABASE_SERVICE_ROLE_KEY` wins.
 - `OWNER_EMAIL` — the exact Google/Discord email that should automatically become Owner on first login.
 
 Existing direct-login variables:
 - `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — accepts the new `sb_publishable_...` format or a legacy `anon` JWT
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — optional new-name alias. If both browser names are set, `NEXT_PUBLIC_SUPABASE_ANON_KEY` wins.
 - `SUPABASE_URL` — same Project URL, used by server-only database routes
 - `AUTH_SECRET`
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
 - `DISCORD_CLIENT_ID`
 - `DISCORD_CLIENT_SECRET`
+
+The installed `@supabase/supabase-js` version recognizes `sb_publishable_...` and `sb_secret_...` keys. A legacy JWT is still accepted. A publishable/anon key in the server slot is rejected, and a secret/service-role key in any `NEXT_PUBLIC_` variable is rejected without echoing the value. Run `npm run check:supabase` to verify presence and format without printing key values.
 
 OAuth buttons are hidden until the provider credentials exist **and** a real sign-in has succeeded, after which set `GOOGLE_OAUTH_VERIFIED=true` or `DISCORD_OAUTH_VERIFIED=true`. Credentials alone are not treated as tested.
 
@@ -72,11 +76,11 @@ The minimum server-only variables for email auth are:
 ```text
 NEXT_PUBLIC_SUPABASE_URL=https://YOURPROJECT.supabase.co
 SUPABASE_URL=https://YOURPROJECT.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_OR_SECRET_KEY
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_YOUR_SECRET_KEY
 AUTH_SECRET=YOUR_LONG_RANDOM_VALUE
 ```
 
-Add `NEXT_PUBLIC_SUPABASE_ANON_KEY` for the browser Supabase client. Keep the service-role key out of every `NEXT_PUBLIC_` variable. After editing `.env.local`, stop and restart Next. `/api/auth/providers` reports which variables are missing without returning secret values; signup and login return the same actionable names instead of the old generic unavailable message.
+`SUPABASE_SERVICE_ROLE_KEY` accepts either the new `sb_secret_...` secret key or a legacy `service_role` JWT. Add `NEXT_PUBLIC_SUPABASE_ANON_KEY` (new `sb_publishable_...` key or legacy anon JWT) for the browser Supabase client. Keep every secret/service-role key out of `NEXT_PUBLIC_` variables. After editing `.env.local`, stop and restart Next. `/api/auth/providers` reports which variables are missing without returning secret values; signup and login return the same actionable names instead of the old generic unavailable message.
 
 In local development the signup response includes a one-time verification token and the page links to `/verify-email`; production intentionally omits that token and still requires an authorized email-delivery provider.
 

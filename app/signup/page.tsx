@@ -8,6 +8,8 @@ type ProviderStatus = {
   configured?: boolean;
   tested?: boolean;
   missing?: string[];
+  code?: string | null;
+  error?: string | null;
 };
 
 type AuthProviders = {
@@ -74,7 +76,7 @@ export default function Signup() {
     <p>Email & password, or create your account instantly with Google / Discord.</p>
     {providers && emailUnavailable && (
       <div className="error-box">
-        Email account creation is not configured on this server. Missing: {providers.email.missing?.join(', ') || 'Supabase settings'}. Add them to <strong>.env.local</strong> and restart Next.
+        {providers.email.error || `Email account creation is not configured on this server. Missing: ${providers.email.missing?.join(', ') || 'Supabase settings'}.`}
       </div>
     )}
     {error && <div className="error-box">{error}</div>}

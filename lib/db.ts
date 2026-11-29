@@ -1,13 +1,20 @@
 import { createClient } from '@supabase/supabase-js';
 import { hashAuthToken } from './auth-tokens.ts';
 import { decideOwnerBootstrap } from './owner-bootstrap.ts';
+import { resolveSupabaseServerKey } from './supabase-keys.ts';
 
 export function adminDb() {
   const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const resolved = resolveSupabaseServerKey(process.env);
+  const key = resolved?.value;
 
   if (!url || !key) {
-    console.error('SUPABASE CONFIG MISSING', { hasUrl: !!url, hasKey: !!key });
+    // Booleans and the variable name only. Never log the key itself.
+    console.error('SUPABASE CONFIG MISSING', {
+      hasUrl: !!url,
+      hasKey: !!key,
+      keyVariable: resolved?.name || null,
+    });
     throw new Error('Supabase server configuration is missing');
   }
 

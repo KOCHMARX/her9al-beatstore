@@ -8,6 +8,8 @@ type ProviderStatus = {
   configured?: boolean;
   tested?: boolean;
   missing?: string[];
+  code?: string | null;
+  error?: string | null;
 };
 
 type AuthProviders = {
@@ -85,7 +87,7 @@ export default function Login() {
     <p>Sign in with email, Google or Discord.</p>
     {providers && emailUnavailable && (
       <div className="error-box">
-        Email sign-in is not configured on this server. Missing: {providers.email.missing?.join(', ') || 'Supabase settings'}. Add them to <strong>.env.local</strong> and restart Next.
+        {providers.email.error || `Email sign-in is not configured on this server. Missing: ${providers.email.missing?.join(', ') || 'Supabase settings'}.`}
       </div>
     )}
     {error && <div className="error-box">{error}</div>}

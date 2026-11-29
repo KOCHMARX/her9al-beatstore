@@ -66,12 +66,16 @@ async function startServer(distributionEnabled, { useEnvFile = false, supabaseCo
     SUPABASE_URL: '',
     NEXT_PUBLIC_SUPABASE_URL: '',
     SUPABASE_SERVICE_ROLE_KEY: '',
+    SUPABASE_SECRET_KEY: '',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: '',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '',
   };
   if (supabaseConfigured) {
-    // Presence only. These are not real credentials and no request is sent.
+    // Presence and format only. These are fake keys and no request is sent.
     env.SUPABASE_URL = 'https://integration-test.supabase.co';
     env.NEXT_PUBLIC_SUPABASE_URL = 'https://integration-test.supabase.co';
-    env.SUPABASE_SERVICE_ROLE_KEY = 'integration-test-service-role-key';
+    env.SUPABASE_SECRET_KEY = 'sb_secret_FAKE_INTEGRATION_TEST_000000000000';
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_FAKE_INTEGRATION_TEST_000000';
   }
   if (useEnvFile) delete env.DISTRIBUTION_ENABLED;
   else env.DISTRIBUTION_ENABLED = distributionEnabled;
@@ -252,7 +256,7 @@ try {
   const providerStatus = await providers.json();
   assert.equal(providerStatus.email.available, false, 'email auth must be unavailable without Supabase config');
   assert.ok(providerStatus.email.missing.includes('SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)'));
-  assert.ok(providerStatus.email.missing.includes('SUPABASE_SERVICE_ROLE_KEY'));
+  assert.ok(providerStatus.email.missing.includes('SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY)'));
   assert.equal(providerStatus.google.available, false, 'OAuth cannot be available without the user database');
   assert.equal(providerStatus.discord.available, false, 'OAuth cannot be available without the user database');
 
@@ -266,7 +270,7 @@ try {
     const body = await response.json();
     assert.equal(body.code, 'auth_not_configured');
     assert.ok(Array.isArray(body.missing));
-    assert.ok(body.missing.includes('SUPABASE_SERVICE_ROLE_KEY'));
+    assert.ok(body.missing.includes('SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY)'));
     assert.equal(JSON.stringify(body).includes('dummy-google-secret'), false, 'provider secrets must never be returned');
   }
 

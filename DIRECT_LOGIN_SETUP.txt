@@ -13,14 +13,19 @@ VERCEL ENVIRONMENT VARIABLES (Production)
 -----------------------------------------
 Keep:
 NEXT_PUBLIC_SUPABASE_URL = your real Supabase project URL
-NEXT_PUBLIC_SUPABASE_ANON_KEY = your sb_publishable_... key
+NEXT_PUBLIC_SUPABASE_ANON_KEY = your sb_publishable_... key or legacy anon JWT
 
 Add these as SECRET values:
+SUPABASE_SERVICE_ROLE_KEY = your sb_secret_... key or legacy service_role JWT
 GOOGLE_CLIENT_ID = Google OAuth client ID
 GOOGLE_CLIENT_SECRET = Google OAuth client secret
 DISCORD_CLIENT_ID = Discord application client ID
 DISCORD_CLIENT_SECRET = Discord application client secret
 AUTH_SECRET = a long random secret (at least 32 random bytes)
+
+New-name aliases NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and SUPABASE_SECRET_KEY are
+also accepted. If both names for the same slot are set, the names above win.
+Never put a secret/service-role key in a NEXT_PUBLIC_ variable.
 
 GOOGLE CLOUD
 ------------

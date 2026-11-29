@@ -328,3 +328,31 @@ Only these statuses are used: `FIXED — IMPLEMENTED AND VERIFIED`, `IMPLEMENTED
 ## 7. Final state
 
 G1.1–G1.6 are complete locally and committed on `feature/distribution-room`. The distribution discoverability fix is committed as `172e6f878792bc200b66067c7491cb` with the warning-free CSS follow-up `c5bb7e062d366aa5fc717116daecdd12b60d0644`; the localhost `.env.local` reliability fix is `c51981573926c74a3b8b8aa4d8ccd987158c956e`. Distribution is inert, default-off and server-flag-gated in one app/auth/navigation/dashboard; no DSP/store placement, royalty rate, payout or legal/tax claim is made. With the flag disabled, `/distribution` and its nested surfaces intentionally 404; when a safe local environment explicitly enables the server-only flag, `/distribution`, `/distribution/studio` and `/admin/distribution` are reachable through consistent HER9AL navigation and dashboards. `v13_*`–`v18_*` additive SQL drafts remain NOT APPLIED; applied state of `v10`–`v12` remains unknown (`O-04`). Real provider delivery, royalty results, live DB/RLS/storage/Stripe proofs and legal acceptance for `3.4`/`3.9` remain `BLOCKED`. Local email auth now fails with actionable missing-variable names instead of a generic 503, and OAuth controls stay hidden until credentials exist and a real test is recorded; live email auth remains `IMPLEMENTED - NOT VERIFIED` without an isolated Supabase project. Official Stripe SDK adoption remains blocked without dependency approval. No push, merge, deployment or remote change was performed; the pre-existing G0 reports under `docs/her9al-g0/` remain untouched and unstaged.
+
+## G1 autonomous local completion checklist (prioritized; current repository state)
+
+Statuses use `docs/her9al-impl/PROGRESS.md` vocabulary. "Locally verified" = named regression tests pass on isolated fixtures/mocks; not live DB/provider. **No SQL executed, no migration applied, no remote/secrets.**
+
+### Implemented + locally verified (NOT externally verified)
+- Beatstore catalog + paid/free checkout + claim-free idempotency + exclusive-beat lock; Stripe signature/amount/status; insert-first webhook ledger; refund revokes entitlement; expired closes; pinned Stripe API; **`applyEffect` update is conditional but affected-row count is not re-checked**; no real Stripe. `app/api/checkout`, `app/api/stripe/webhook`, `lib/stripe-webhook.ts`, `lib/beatstore-routes.ts`, `lib/beatstore-idempotency.ts`.
+- Auth: email signup/verify/login/reset (scrypt, no session before verify, one-time SHA-256 tokens, **atomic `claimAuthToken` + affected-row check + concurrency tests**, session revocation, fail-closed config, PostgREST `.is(null)`), OAuth PKCE gated, MFA/TOTP step-up, rate limiting (fail-closed; `consume_rate_limit` unapplied), owner bootstrap (google/discord only; **`provider='email'` rejected**), role transitions + audit + last-owner. **No live DB; no email delivery.**
+- Artist accounts: `dist_artist` profile + image (magic bytes, square/size, owned path). Not verified on live storage/schema.
+- Distribution (default-off `DISTRIBUTION_ENABLED`, server-only; 404 off): releases + status machine + append-only audit + atomic RPC fail-closed (`v14` unapplied); verified asset registry + rights evidence + staff review + **checkbox-alone denied**; ISRC 12-char format + duplicate + allocation `UNVERIFIED` (official verification BLOCKED); inert delivery + **manual package** (`distributor.ts` **`deliverToDistributor` closed TODO; no provider; `providerContacted=false`**) + verified provider-event helper + takedown claims (`confirmed=false`); integer-minor-unit royalty ledger + reconciliation **inert, no payout** (`v18` unapplied). 
+- Admin: role/owner protection; beats/albums/licenses/users; distribution rights; storage policy matrix draft. 
+- Uploads: byte/MIME/size verification; canonical type; owned path; private master; signed URL; artist image magic-byte; **`v14` storage policies unapplied**.
+- Navigation: flag-gated; disabled state; no advertising when off.
+- Read-only staging preflight + transactional dry-run artifacts (`e939074`); **not executed**.
+
+### Externally blocked / NOT verified (not faked)
+- Real Supabase staging: schema/migrations unapplied; RLS/storage/concurrency/atomicity unproven; no remote; `O-04`. Real signup/verify/login + **email delivery** externally blocked; reset in prod needs email provider. 
+- Real Stripe payments/refunds/webhooks; no live financial action. 
+- DSP/provider delivery + provider signed callbacks + takedown confirmation + licensed provider contract `O-17/O-18`; `deliverToDistributor` inert. 
+- Royalty results + payouts + legal/tax `3.4/3.9`; official ISRC allocation; legal acceptance. 
+- OAuth google/discord real provider test + `*_OAUTH_VERIFIED`. 
+- MFA live factor storage (`dist_mfa_factors` unapplied). 
+
+### Prioritized highest-impact locally testable gaps (remaining)
+1. `applyEffect` (`lib/stripe-webhook.ts`): re-check affected-row count on conditional `orders` updates; add concurrency regression. (code-level; not inventing payment proof)
+2. Reset-request (`app/api/auth/email/reset-request`): no email delivery; cannot prove production reset; honest status field; externally blocked provider. 
+3. `v14`-`v18` additive SQL + `v13` remain unapplied; no live DB proof. 
+4. Real staging acceptance + real local flows on isolated DB once separately authorized.

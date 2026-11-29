@@ -23,9 +23,30 @@ export function buildDeliveryPackage(r: any, artist: any) {
   };
 }
 
-export async function deliverToDistributor(_pkg: ReturnType<typeof buildDeliveryPackage>) {
-  const url = process.env.DISTRIBUTOR_API_URL, key = process.env.DISTRIBUTOR_API_KEY;
-  if (!url || !key) return { ok: false, error: 'Distributor API is not configured. Use manual delivery.' };
-  // TODO: map `_pkg` to your distributor's API and POST it with `key`.
-  return { ok: false, error: 'Distributor adapter not implemented yet.' };
+export type DistributorDeliveryResult = {
+  ok: false;
+  error: string;
+  // Manual delivery always available; automatic provider delivery is externally
+  // blocked. No provider is contacted, no secret is read/returned, no delivery
+  // is confirmed. `package` lets staff hand off the inert manual package.
+  mode: 'manual';
+  providerContacted: false;
+  deliveryConfirmed: false;
+  package: ReturnType<typeof buildDeliveryPackage>;
+};
+
+// Manual delivery first. Automatic distributor delivery is NOT implemented and
+// is externally blocked without a signed white-label/API deal; nothing here
+// contacts a provider, reads a credential, or claims any DSP delivery.
+// `package` lets staff hand off the inert manual package. Any future provider
+// adapter must keep credentials server-only and out of logs/responses.
+export async function deliverToDistributor(pkg: ReturnType<typeof buildDeliveryPackage>): Promise<DistributorDeliveryResult> {
+  return {
+    ok: false,
+    error: 'Automatic distributor delivery is not implemented; use manual delivery. No provider contacted.',
+    mode: 'manual',
+    providerContacted: false,
+    deliveryConfirmed: false,
+    package: pkg,
+  };
 }

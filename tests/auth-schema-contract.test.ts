@@ -233,7 +233,9 @@ test('the auth migration chain has no row-destroying or column-dropping SQL', ()
 test('staging preflight SQL is strictly read-only', () => {
   const sql = read('supabase/preflight/staging_auth_preflight.sql');
   const executable = sql.replace(/--[^\n]*/g, ' ').replace(/\s+/g, ' ');
-  assert.doesNotMatch(executable, /\b(insert\s+into|update\s+\w|delete\s+from|drop\s+\w|truncate\b|create\s+\w|alter\s+table|grant\s+\w|revoke\s+\w)/i);
+  assert.doesNotMatch(executable, /\b(insert\s+into|update\s+\w|delete\s+from|merge\s+into|drop\s+\w|truncate\b|create\s+\w|alter\s+table|alter\s+\w|grant\s+\w|revoke\s+\w|copy\s+\w|perform\s+\w|set\s+\w|set_config|pg_notify|lock\s+table|vacuum|analyze\b)/i);
+  assert.doesNotMatch(executable, /create\s+(temp|temporary|table|function|view|index|extension|schema|policy|trigger)/i);
+  assert.doesNotMatch(executable, /\b(on\s+conflict|returning\s+\w)/i);
   // It documents the required order and every safety check.
   for (const needle of [
     'supabase/schema.sql', 'supabase/v9_pro_upgrade.sql',
@@ -246,6 +248,52 @@ test('staging preflight SQL is strictly read-only', () => {
   ]) {
     assert.ok(sql.toLowerCase().includes(needle.toLowerCase()), `preflight must check ${needle}`);
   }
+});
+
+test('staging preflight runs as one safe script on empty/partial DBs and emits no personal values', () => {
+  const sql = read('supabase/preflight/staging_auth_preflight.sql');
+  const executable = sql.replace(/--[^\n]*/g, ' ');
+
+  // Dynamic SQL only for safe reads; identifiers quoted; no writes inside EXECUTE.
+  assert.match(executable, /\bdo\s+\$\$/i);
+  assert.match(executable, /\bexecute\b/i);
+  assert.doesNotMatch(executable, /execute\s+'[^']*\b(insert|update|delete|drop|alter|truncate|create|grant|revoke)\b/i);
+  assert.doesNotMatch(executable, /execute\s+format\([^)]*\b(insert|update|delete|drop|alter|truncate|create|grant|revoke)\b/i);
+
+  // Optional objects are guarded with to_regclass + information_schema checks.
+  assert.match(executable, /to_regclass\(/i);
+  for (const obj of [
+    'supabase_migrations.schema_migrations',
+    'public.app_users', 'public.beats', 'public.licenses', 'public.orders', 'public.order_items',
+    'public.dist_auth_tokens', 'public.dist_sessions',
+    'storage.buckets', 'storage.objects',
+  ]) {
+    assert.ok(executable.includes(`to_regclass('${obj}')`), `must guard ${obj}`);
+  }
+  // No `::regclass` cast of a possibly-missing name (would error).
+  assert.doesNotMatch(executable, /'public\.app_users'::regclass/i);
+  // Added columns are checked before use.
+  assert.match(executable, /information_schema\.columns/i);
+  for (const col of ['password_hash', 'email_verified_at', 'email', 'provider', 'provider_user_id', 'version', 'name']) {
+    assert.ok(executable.includes(`column_name = '${col}'`) || executable.includes(`column_name='${col}'`) || col === 'name' || col === 'version', `guard column ${col}`);
+  }
+
+  // Missing objects -> SKIPPED / MISSING status, never abort.
+  assert.match(executable, /\bSKIPPED\b/);
+  assert.match(executable, /\bMISSING\b/);
+  assert.match(executable, /\braise\s+notice\b/i);
+
+  // No temporary objects / settings changes.
+  assert.doesNotMatch(executable, /\btemp\s+table\b/i);
+  assert.doesNotMatch(executable, /\bcreate\s+temp/i);
+  assert.doesNotMatch(executable, /\bset\s+search_path\b/i);
+
+  // No personal row values printed. Duplicate emails -> counts + status only.
+  assert.doesNotMatch(executable, /lower\(email\)\s+as\s+email/i);
+  assert.doesNotMatch(executable, /\bemail\s+as\s+email\b/i);
+  assert.doesNotMatch(executable, /array_agg\(provider\s+order\s+by\s+provider\)/i);
+  assert.match(executable, /duplicate_groups/i);
+  assert.match(executable, /having count\(\*\) > 1/i);
 });
 
 test('transactional dry run mirrors the four migrations in order inside one transaction', async () => {

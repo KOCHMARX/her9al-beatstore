@@ -78,7 +78,7 @@ read-only catalog read; nothing writes. It checks:
   migrations create/extend, to catch a pre-existing differently-shaped table.
 - **Provider constraints** (Section 4): real name/definition of
   `app_users_provider_check`; confirm v9's `DROP CONSTRAINT` matches; confirm no
-  extra check. `app_users` table name required.
+  extra check. `app_users` may be absent -> `SKIPPED`.
 - **RLS** (Section 5): `relrowsecurity` on the auth tables.
 - **Policies** (Section 6): all current `pg_policies` on `public` + `storage`;
   confirm what schema.sql drops/recreates; confirm nothing unexpected on auth
@@ -99,15 +99,48 @@ read-only catalog read; nothing writes. It checks:
   `allowed_mime_types` for `beat-covers`, `beat-previews`, `beat-masters`,
   `profile-avatars`; confirm schema.sql `ON CONFLICT DO UPDATE` resetting
   `public`, and v9 size updates, are intended. No storage object is touched.
-- **Existing data / duplicates** (Section 12): total rows; core-table counts;
-  provider distribution; providers outside `google/discord/email`; null
+- **Existing data / duplicates** (Section 12): total rows; core-table counts
+  (`app_users`, `beats`, `licenses`, `orders`, `order_items`,
+  `dist_auth_tokens`, `dist_sessions`, each `SKIPPED` if absent); provider
+  distribution; providers outside `google/discord/email`; null
   `provider_user_id`; `provider='email'` with blank email; **duplicate emails
-  case-insensitive** for `provider='email'` (must be empty for v9) and across
+  case-insensitive** reported as `duplicate_groups` count + status ONLY (no
+  email value printed) for `provider='email'` (must be zero for v9) and across
   all providers (informational); rows already having `password_hash` /
-  `email_verified_at`; existing auth-token/session counts.
+  `email_verified_at`. Missing tables/columns -> `SKIPPED` / `MISSING`.
 
-Sections marked `requires object` only run when Section 2 shows the object (and,
-where noted, the column) exists; on a fresh project they are skipped.
+A missing optional object, table, or column is reported as `status=SKIPPED` /
+`status=MISSING` (in `NOTICE` messages and `SELECT` status rows); it never
+aborts the script. The whole file is safe to run as one script on a completely
+empty project, a partially initialized project, or a fully migrated project.
+
+### Exact execution instructions (read-only preflight)
+
+1. **Prerequisites first.** Rotate any previously exposed staging secret;
+   independently verify the Supabase project reference; confirm disposable,
+   production-isolated staging; confirm a backup/snapshot; review migration
+   history. Do not connect production. (See checklist above.)
+2. **Open a read-only session** on staging. Do not wrap it in `BEGIN ... COMMIT`;
+   nothing is written. Do not paste any secret into the file. No object is created.
+3. **Run the entire `supabase/preflight/staging_auth_preflight.sql` once, as a
+   single script.** Do not comment out or reorder sections. Sections are numbered
+   for review, not prerequisites; each section is independently safe.
+4. **Inspect all output.** Read both result rows (e.g. `status`, `object_name`,
+   `conname`, `indexname`, `routine_name`) and `NOTICE` `status=...` messages:
+   - `PRESENT` / `OK`: object exists / check passed.
+   - `MISSING` / `SKIPPED`: object or column absent; check not run. On an empty
+     project this is expected; after migration it must not remain. It is a finding,
+     not a script error.
+   - `FAIL`: a real conflict (duplicate emails `duplicate_groups>0`, unknown
+     provider, null `provider_user_id`, etc.). Do not proceed.
+   - **Migration history** Section 2c prints applied `version` (+`name`) read-only.
+   - **No email addresses or other personal row values are printed.** Duplicate
+     emails are `duplicate_groups` counts + status only. No secret is read/printed.
+5. **Clean** means: no `FAIL`, `MISSING`/`SKIPPED` only where the object is
+   legitimately absent pre-migration, no unexpected provider, no duplicate
+   emails, correct constraint name, no conflicting pre-existing objects,
+   intentional overwrite acceptance, known migration history. Only then proceed
+   to Step 2. **This script applies nothing.**
 
 ## Step 2 — transactional dry run
 

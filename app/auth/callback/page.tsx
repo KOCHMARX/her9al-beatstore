@@ -3,17 +3,18 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { getSupabase } from '@/lib/supabase';
+import { exchangeCodeForSession } from './actions';
 
-// Restored original Supabase Auth callback. Supabase handles PKCE/state;
-// `exchangeCodeForSession` exchanges the OAuth code exactly once. No secret is
-// read/printed; no fake login; no remote dashboard change. No HER9AL session is
-// invented.
+// Supabase SSR PKCE callback. The browser client (`@supabase/ssr`) persists
+// the verifier in cookies; the server action exchanges `code` exactly once.
+// No OAuth code, token, cookie, or secret is logged or printed. No fake login;
+// no remote dashboard change. No second OAuth implementation. `startedRef`
+// prevents React StrictMode double-invocation and a second exchange after
+// `router.replace` clears the `code` query param. `router.replace('/')` only
+// after a successful exchange.
 export default function AuthCallback() {
   const router = useRouter();
   const [message, setMessage] = useState('Signing you in…');
-  // Guard against React StrictMode double-invoking effects and against a second
-  // exchange after router.replace clears the `code` query param.
   const startedRef = useRef(false);
 
   useEffect(() => {
@@ -21,13 +22,11 @@ export default function AuthCallback() {
     startedRef.current = true;
 
     const run = async () => {
-      // Capture query param NAMES only; never log `code`, tokens, or secrets.
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
       if (!code) { setMessage('Missing login code.'); return; }
       try {
-        const supabase = getSupabase();
-        const { error } = await supabase.auth.exchangeCodeForSession(code);
+        const { error } = await exchangeCodeForSession(code);
         if (error) throw error;
         router.replace('/');
       } catch (e: any) {

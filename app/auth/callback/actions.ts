@@ -1,22 +1,23 @@
 'use server';
 
 import { createServerClient } from '@supabase/ssr';
-import { cookies, headers } from 'next/headers';
-import { cookiePresent, pkceVerifierCookieName } from '@/lib/pkce-diagnostics';
+import { cookies } from 'next/headers';
+import { adminDb, upsertOAuthUser } from '@/lib/db';
+import { issueSessionToken } from '@/lib/session-store';
+import { sessionCookie } from '@/lib/auth-session';
 
-// Server half of Supabase SSR PKCE. Browser client persists verifier in
-// cookies; this server action reads incoming cookies + `cookieStore`, calls
-// `exchangeCodeForSession` once, stores session cookies. `code` never logged;
-// no secret printed. TEMPORARY non-secret diagnostics (names/flags only).
-export async function exchangeCodeForSession(code: string, diagId = '') {
+type Result = Awaited<ReturnType<ReturnType<typeof createServerClient>['auth']['exchangeCodeForSession']>>;
+
+// Server half of Supabase SSR PKCE + HER9AL session creation.
+// `exchangeCodeForSession` once on incoming verifier cookie. Then `upsertOAuthUser`
+// + `issueSessionToken` + `her9al_session`. No second OAuth implementation.
+// No `code`/token/cookie/secret logged or returned. No admin/db change beyond
+// existing `app_users`/`dist_sessions` writes. No Distribution. No admin change.
+export async function exchangeCodeForSession(code: string): Promise<Result> {
   const cookieStore = await cookies();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) throw new Error('Supabase configuration is missing.');
-
-  const verifierName = pkceVerifierCookieName(url);
-  const storeAll = cookieStore.getAll();
-  const incomingCookieHeader = (await headers()).get('cookie') || '';
 
   const supabase = createServerClient(url, key, {
     cookies: {
@@ -28,28 +29,41 @@ export async function exchangeCodeForSession(code: string, diagId = '') {
     },
   });
 
-  const storageKey = (supabase.auth as any).storageKey ?? null;
+  const result = await supabase.auth.exchangeCodeForSession(code);
+  if (result.error) return result;
 
-  // TEMPORARY PKCE DIAGNOSTICS (names/flags only; no values; no deploy).
-  console.info('HER9AL_PKCE_DIAG', {
-    id: diagId || 'diag-no-id', phase: 'server_action',
-    verifierCookieInCookieStore: storeAll.some(c => c.name === verifierName || c.name.startsWith(`${verifierName}.`)),
-    verifierCookieInIncomingHeader: cookiePresent(incomingCookieHeader, verifierName),
-    verifierCookieName: verifierName,
-    expectedStorageKey: storageKey,
-    exchangeStarting: true,
-  });
-
+  // Supabase OAuth exchange succeeded; establish HER9AL's own verified session
+  // because app/api/auth/session reads `her9al_session`, app_users + dist_sessions.
   try {
-    const result = await supabase.auth.exchangeCodeForSession(code);
-    console.info('HER9AL_PKCE_DIAG', {
-      id: diagId || 'diag-no-id', phase: 'exchange_result',
-      ok: !result.error, errorName: result.error ? (result.error.name || 'AuthError') : null,
-      category: result.error ? (result.error.message?.includes('PKCE') ? 'pkce' : 'other') : 'ok',
-    });
+    const user = result.data.user;
+    if (!user || !user.id) throw new Error('Could not read your Google profile.');
+    const meta = (user.user_metadata || {}) as Record<string, unknown>;
+    const emailVerified = user.email_confirmed_at != null || meta.email_verified === true;
+    if (!emailVerified) throw new Error('Your Google email is not verified.');
+
+    const db = adminDb();
+    const appUser = await upsertOAuthUser({
+      provider: 'google',
+      providerUserId: user.id,
+      email: user.email ?? null,
+      name: (typeof meta.full_name === 'string' ? meta.full_name : typeof meta.name === 'string' ? meta.name : null),
+      avatar: (typeof meta.avatar_url === 'string' ? meta.avatar_url : typeof meta.picture === 'string' ? meta.picture : null),
+    }, db);
+
+    const session = await issueSessionToken(db, {
+      id: appUser.id,
+      provider: 'google',
+      email: appUser.email,
+      name: appUser.display_name,
+      avatar: appUser.avatar_url,
+    }, { emailVerified: true });
+
+    cookieStore.set(sessionCookie.name, session.token, sessionCookie.options);
     return result;
   } catch (e: any) {
-    console.info('HER9AL_PKCE_DIAG', { id: diagId || 'diag-no-id', phase: 'exchange_throw', errorName: e?.name || 'Error', category: e?.message?.includes('PKCE') ? 'pkce' : 'other' });
-    throw e;
+    return {
+      data: { user: null, session: null },
+      error: { name: e?.name || 'Her9alSessionError', message: e?.message || 'Could not create your HER9AL session.', status: 503 },
+    } as unknown as Result;
   }
 }

@@ -5,13 +5,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { exchangeCodeForSession } from './actions';
 
-// Supabase SSR PKCE callback. The browser client (`@supabase/ssr`) persists
-// the verifier in cookies; the server action exchanges `code` exactly once.
-// No OAuth code, token, cookie, or secret is logged or printed. No fake login;
-// no remote dashboard change. No second OAuth implementation. `startedRef`
+// One Supabase SSR PKCE architecture + HER9AL server session. Browser
+// `createBrowserClient` persists verifier in cookies; server action
+// `exchangeCodeForSession` once + creates `her9al_session`. `startedRef`
 // prevents React StrictMode double-invocation and a second exchange after
-// `router.replace` clears the `code` query param. `router.replace('/')` only
-// after a successful exchange.
+// `router.replace`. No OAuth code/token/cookie/secret is logged. `router.replace('/')`
+// only after a successful exchange + HER9AL session. Clear error, never stuck
+// on `Signing you in…`. No second OAuth implementation. Temporary diagnostics removed.
 export default function AuthCallback() {
   const router = useRouter();
   const [message, setMessage] = useState('Signing you in…');
@@ -23,26 +23,10 @@ export default function AuthCallback() {
 
     const run = async () => {
       const params = new URLSearchParams(window.location.search);
-      const code = params.get('code');
-      let id = '';
-      try { id = sessionStorage.getItem('her9al_pkce_diag') || ''; } catch { /* noop */ }
-
-      const { cookiePresent, pkceVerifierCookieName } = await import('@/lib/pkce-diagnostics');
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-      const verifierName = pkceVerifierCookieName(supabaseUrl);
-
-      // TEMPORARY PKCE DIAGNOSTICS (names/flags only; no values; no deploy).
-      console.info('HER9AL_PKCE_DIAG', {
-        id, phase: 'callback_entered',
-        urlPath: window.location.pathname,
-        queryHasCode: !!code, // never log `code`
-        verifierCookieInBrowser: cookiePresent(document.cookie, verifierName),
-        verifierCookieName: verifierName,
-      });
-
+      const code = params.get('code'); // never log `code`
       if (!code) { setMessage('Missing login code.'); return; }
       try {
-        const { error } = await exchangeCodeForSession(code, id);
+        const { error } = await exchangeCodeForSession(code);
         if (error) throw error;
         router.replace('/');
       } catch (e: any) {

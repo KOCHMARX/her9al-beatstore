@@ -65,37 +65,18 @@ export default function Login() {
   };
 
   const signInWithGoogle = async () => {
-    // Restore the original Supabase Auth Google OAuth flow. Supabase handles
-    // PKCE/state; no app-level GOOGLE_CLIENT_ID/SECRET is read; no fake login;
-    // no secret is printed. Requires NEXT_PUBLIC_SUPABASE_URL +
-    // NEXT_PUBLIC_SUPABASE_ANON_KEY (or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)
-    // and a Supabase-configured Google provider. No remote settings changed.
-    // TEMPORARY PKCE DIAGNOSTICS (names/flags only; no values; no deploy).
-    const { cookiePresent, diagId, pkceVerifierCookieName } = await import('@/lib/pkce-diagnostics');
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-    const verifierName = pkceVerifierCookieName(supabaseUrl);
-    const id = diagId();
-    try { sessionStorage.setItem('her9al_pkce_diag', id); } catch { /* noop */ }
-
+    // One Supabase SSR PKCE architecture + HER9AL server session. No second
+    // OAuth flow. `signInWithOAuth` persists verifier in cookies; callback
+    // `exchangeCodeForSession` once + creates `her9al_session`. No secret
+    // printed. No fake login.
     try {
       const { getSupabase } = await import('@/lib/supabase');
       const supabase = getSupabase();
-      const { data, error } = await supabase.auth.signInWithOAuth({
+      const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: `${location.origin}/auth/callback`, skipBrowserRedirect: true },
+        options: { redirectTo: `${location.origin}/auth/callback` },
       });
-      if (error) { setError(error.message || 'Google sign-in failed.'); return; }
-
-      // Record only cookie NAME presence, never values.
-      const verifierExists = cookiePresent(document.cookie, verifierName);
-      console.info('HER9AL_PKCE_DIAG', {
-        id, phase: 'oauth_initiation_returned',
-        verifierCookieName: verifierName, verifierCookieExists: verifierExists,
-        skipBrowserRedirect: true,
-      });
-
-      if (!data.url) { setError('Google sign-in failed.'); return; }
-      window.location.assign(data.url);
+      if (error) setError(error.message || 'Google sign-in failed.');
     } catch (e: any) {
       setError(e?.message || 'Google sign-in is unavailable. Add Supabase keys in .env.local first.');
     }

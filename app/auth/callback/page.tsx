@@ -24,9 +24,25 @@ export default function AuthCallback() {
     const run = async () => {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
+      let id = '';
+      try { id = sessionStorage.getItem('her9al_pkce_diag') || ''; } catch { /* noop */ }
+
+      const { cookiePresent, pkceVerifierCookieName } = await import('@/lib/pkce-diagnostics');
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+      const verifierName = pkceVerifierCookieName(supabaseUrl);
+
+      // TEMPORARY PKCE DIAGNOSTICS (names/flags only; no values; no deploy).
+      console.info('HER9AL_PKCE_DIAG', {
+        id, phase: 'callback_entered',
+        urlPath: window.location.pathname,
+        queryHasCode: !!code, // never log `code`
+        verifierCookieInBrowser: cookiePresent(document.cookie, verifierName),
+        verifierCookieName: verifierName,
+      });
+
       if (!code) { setMessage('Missing login code.'); return; }
       try {
-        const { error } = await exchangeCodeForSession(code);
+        const { error } = await exchangeCodeForSession(code, id);
         if (error) throw error;
         router.replace('/');
       } catch (e: any) {

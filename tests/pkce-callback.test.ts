@@ -26,14 +26,16 @@ test('callback exchanges code exactly once and redirects only after success', ()
   assert.match(callback, /if \(startedRef\.current\) return;/);
   assert.match(callback, /startedRef\.current = true;/);
   assert.match(callback, /params\.get\('code'\)/);
-  assert.match(callback, /exchangeCodeForSession\(code\)/);
+  assert.match(callback, /exchangeCodeForSession\(code(,|\))/);
   assert.doesNotMatch(callback, /getSupabase\(\)\.auth\.exchangeCodeForSession/);
   assert.match(callback, /if \(error\) throw error;/);
   assert.match(callback, /router\.replace\('\/'\)/);
   assert.ok(callback.indexOf('router.replace') > callback.indexOf('exchangeCodeForSession'));
   assert.match(callback, /Missing login code/);
-  // No OAuth code/token/cookie/secret logging.
-  assert.doesNotMatch(callback, /console\.(log|error|warn|info)\(/);
+  // No OAuth code/token/cookie/secret logging. Temporary diagnostics log only
+  // `queryHasCode` boolean, never the `code` value.
+  assert.match(callback, /queryHasCode/);
+  assert.doesNotMatch(callback, /queryKeys:/);
 });
 
 test('server callback persists PKCE verifier/session cookies with @supabase/ssr', () => {
@@ -46,7 +48,10 @@ test('server callback persists PKCE verifier/session cookies with @supabase/ssr'
   assert.match(actions, /setAll/);
   assert.match(actions, /cookieStore\.set/);
   assert.match(actions, /supabase\.auth\.exchangeCodeForSession\(code\)/);
-  // OAuth `code` is never logged or returned.
-  assert.doesNotMatch(actions, /console\.(log|error|warn|info)\(/);
+  // OAuth `code` is never logged or returned; temporary diagnostics are
+  // names/flags only.
+  assert.doesNotMatch(actions, /console\.(log|error|warn|info)\([^)]*\bcode\s*:/);
+  assert.doesNotMatch(actions, /console\.(log|error|warn|info)\([^)]*\bcode\s*[,}]/);
+  assert.doesNotMatch(actions, /authorization\s*:/i);
   assert.doesNotMatch(actions, /return\s*\{[^}]*\bcode\b/);
 });

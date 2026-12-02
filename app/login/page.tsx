@@ -70,14 +70,32 @@ export default function Login() {
     // no secret is printed. Requires NEXT_PUBLIC_SUPABASE_URL +
     // NEXT_PUBLIC_SUPABASE_ANON_KEY (or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)
     // and a Supabase-configured Google provider. No remote settings changed.
+    // TEMPORARY PKCE DIAGNOSTICS (names/flags only; no values; no deploy).
+    const { cookiePresent, diagId, pkceVerifierCookieName } = await import('@/lib/pkce-diagnostics');
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+    const verifierName = pkceVerifierCookieName(supabaseUrl);
+    const id = diagId();
+    try { sessionStorage.setItem('her9al_pkce_diag', id); } catch { /* noop */ }
+
     try {
       const { getSupabase } = await import('@/lib/supabase');
       const supabase = getSupabase();
-      const { error } = await supabase.auth.signInWithOAuth({
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: `${location.origin}/auth/callback` },
+        options: { redirectTo: `${location.origin}/auth/callback`, skipBrowserRedirect: true },
       });
-      if (error) setError(error.message || 'Google sign-in failed.');
+      if (error) { setError(error.message || 'Google sign-in failed.'); return; }
+
+      // Record only cookie NAME presence, never values.
+      const verifierExists = cookiePresent(document.cookie, verifierName);
+      console.info('HER9AL_PKCE_DIAG', {
+        id, phase: 'oauth_initiation_returned',
+        verifierCookieName: verifierName, verifierCookieExists: verifierExists,
+        skipBrowserRedirect: true,
+      });
+
+      if (!data.url) { setError('Google sign-in failed.'); return; }
+      window.location.assign(data.url);
     } catch (e: any) {
       setError(e?.message || 'Google sign-in is unavailable. Add Supabase keys in .env.local first.');
     }
